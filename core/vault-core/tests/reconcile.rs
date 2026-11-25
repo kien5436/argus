@@ -195,6 +195,7 @@ fn approve_dev(seed: &Seed, s: &str, name: &str) -> (PathBuf, String) {
         &seed.work,
         &seed.data,
         &pw(),
+        &FastKdf,
         &Libgit2Backend,
         &author(),
         &dev,

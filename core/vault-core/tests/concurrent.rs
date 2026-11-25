@@ -226,6 +226,7 @@ fn t56_01_two_approvals_racing_gives_v3() {
         &work,
         &data,
         &pw(),
+        &FastKdf,
         &backend,
         &author(),
         &devs[0].2,

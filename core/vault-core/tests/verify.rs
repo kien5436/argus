@@ -192,6 +192,7 @@ fn approve_new<B: Backend>(seed: &Seed, js: &JoinSeed, backend: &B) -> String {
         &seed.work,
         &seed.data,
         &pw(),
+        &FastKdf,
         backend,
         &author(),
         &js.device_id,

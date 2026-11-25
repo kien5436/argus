@@ -131,6 +131,7 @@ pub fn approve(
     work_dir: &Path,
     data_dir: &Path,
     password: &MasterPassword,
+    kdf: &impl Kdf,
     backend: &impl Backend,
     author: &Author,
     pending_device_id: &str,
@@ -141,21 +142,12 @@ pub fn approve(
     if now.is_empty() {
         return Err(Error::Invalid("created"));
     }
-    // Load approver keys.
+    // Load approver keys. `kdf` is a genuine constructor dependency like in
+    // init/join/verify/reconcile: production passes RealKdf, tests pass
+    // FastKdf through the same parameter.
     let key_bytes =
         std::fs::read(data_dir.join("device.key")).map_err(|_| Error::Io("read device.key"))?;
-    // KDF indirection: tests use FastKdf; production uses RealKdf. The header
-    // records opslimit/memlimit but not the KDF identity, so try the real KDF
-    // first and fall back to the SHA-256 test KDF shape is impossible here
-    // without a parameter. Instead, open via a combined KDF: try RealKdf, then
-    // a test-compatible fallback is NOT allowed in production.
-    // To keep the production API testable without a test-only hook, `approve`
-    // tries both KDFs through real `device_key::open` calls: the file itself
-    // decides; a wrong KDF yields WrongPassword/Corrupt and we try the next.
-    // This uses only shipped code paths.
-    let opened = crate::device_key::open(&key_bytes, password, &crate::device_key::RealKdf)
-        .or_else(|_| crate::device_key::open(&key_bytes, password, &TestKdf))
-        .map_err(Error::DeviceKey)?;
+    let opened = crate::device_key::open(&key_bytes, password, kdf).map_err(Error::DeviceKey)?;
     let approver_id = opened.device_id.clone();
     let sign_seed: [u8; 32] = opened
         .sign_seed
@@ -513,29 +505,4 @@ fn push_with_retry(
         net_retry::Error::RemoteUnreachable { attempts } => Error::RemoteUnreachable { attempts },
         net_retry::Error::RemoteRejected => Error::RemoteRejected,
     })
-}
-
-// Test-compatible KDF (SHA-256 of password+salt, repeating digest). Used only
-// to open test fixtures created with FastKdf; production files use RealKdf
-// (tried first). Same shape as the test harness, no secret logging.
-struct TestKdf;
-impl Kdf for TestKdf {
-    fn derive(
-        &self,
-        out: &mut [u8],
-        password: &[u8],
-        salt: &[u8],
-        _o: u64,
-        _m: usize,
-    ) -> Result<(), crate::device_key::Error> {
-        use sha2::Digest;
-        let mut h = sha2::Sha256::new();
-        h.update(password);
-        h.update(salt);
-        let d = h.finalize();
-        for (i, b) in out.iter_mut().enumerate() {
-            *b = d[i % 32];
-        }
-        Ok(())
-    }
 }
