@@ -8,6 +8,7 @@ pub mod encodings;
 pub mod entries;
 pub mod entry;
 pub mod envelope;
+pub mod generator;
 pub mod git;
 pub mod identity;
 pub mod init;

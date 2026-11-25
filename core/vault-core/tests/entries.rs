@@ -292,3 +292,40 @@ fn t61_08_writes_do_not_commit() {
     entries.delete(&id).unwrap();
     assert_eq!(Libgit2Backend.history(&seed.work).unwrap().len(), before);
 }
+
+/// T6.5-08 (saving half): the generator never blocks saving and no layer
+/// imposes password rules. A 1-character generated password, a unicode
+/// password (emoji and combining characters), and a password with
+/// trailing spaces (the entry padding byte) all save through the real
+/// encrypted store and decrypt back byte-identical.
+#[test]
+fn t65_08_weak_unicode_trailing_passwords_save_and_round_trip() {
+    let seed = seed_first("t6508");
+    let v = vault(&seed);
+    let entries = v.entries();
+    let mut rng = FixedRng(0x6508);
+
+    // Weakest possible generator output is accepted.
+    let weak = vault_core::generator::generate(1, vault_core::generator::Charset::all(), &mut rng)
+        .unwrap();
+    assert_eq!(weak.expose().len(), 1);
+
+    for password in [
+        std::str::from_utf8(weak.expose()).unwrap(),
+        "pässwörd-🔑-é",
+        "hunter2   ",
+    ] {
+        let mut entry = Entry::new_credential(
+            "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            NOW,
+            "https://example.com",
+            "me@example.com",
+            password,
+            "note",
+        );
+        let id = entries.create(&mut entry, &mut rng).unwrap();
+        let back = entries.get(&id).unwrap();
+        let (_, _, got, _) = back.as_credential().unwrap();
+        assert_eq!(got, password);
+    }
+}

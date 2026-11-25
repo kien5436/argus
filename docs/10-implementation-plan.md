@@ -62,8 +62,8 @@ Status values: TODO, IN PROGRESS, GREEN, BLOCKED. Fill in the commit hash when g
 | T6.1 | Entry create, read, update, delete | T5.6 | GREEN | 4860c8e |
 | T6.2 | Index and search | T6.1 | GREEN | b09b8e8 |
 | T6.3 | Index maintenance and lock | T6.2 | GREEN | 3c2b846 |
-| T6.4 | Damaged entries | T6.3 | GREEN | |
-| T6.5 | Password generator | T6.4 | TODO | |
+| T6.4 | Damaged entries | T6.3 | GREEN | 3e11909 |
+| T6.5 | Password generator | T6.4 | GREEN | |
 | T6.6 | OTP parsing and codes | T6.5 | TODO | |
 | T6.7 | OTP separation | T6.6 | TODO | |
 | T6.8 | Conflict detection and resolution | T6.7 | TODO | |
@@ -638,14 +638,14 @@ Each task gives its feature, its spec reference, its test cases, and its green c
 - **Feature:** generate passwords from selected sets and a length (default 20), using the OS RNG and rejection sampling.
 - **Spec:** 06 section 6.5.2 (add); 01 generator; 02 invariants (no forced rules).
 - **Tests:**
-  - [ ] T6.5-01 Length 20 by default.
-  - [ ] T6.5-02 Each set (letters, digits, symbols) appears when selected.
-  - [ ] T6.5-03 Turning every set off is refused with `InvalidInput`.
-  - [ ] T6.5-04 Length 1 and length 256 work; 0 and negative are refused.
-  - [ ] T6.5-05 Distribution: over 10^6 characters from a 62-character set, a chi-square test does not reject uniformity at p = 0.001.
-  - [ ] T6.5-06 Rejection sampling never produces a biased character (checked by T6.5-05 and a set-size test with a non-power-of-two set).
-  - [ ] T6.5-07 Output is `SecretBytes` (T1.5).
-  - [ ] T6.5-08 The generator never blocks saving; strength is informational only.
+  - [x] T6.5-01 Length 20 by default.
+  - [x] T6.5-02 Each set (letters, digits, symbols) appears when selected.
+  - [x] T6.5-03 Turning every set off is refused with `InvalidInput`.
+  - [x] T6.5-04 Length 1 and length 256 work; 0 and negative are refused.
+  - [x] T6.5-05 Distribution: over 10^6 characters from a 62-character set, a chi-square test does not reject uniformity at p = 0.001.
+  - [x] T6.5-06 Rejection sampling never produces a biased character (checked by T6.5-05 and a set-size test with a non-power-of-two set).
+  - [x] T6.5-07 Output is `SecretBytes` (T1.5).
+  - [x] T6.5-08 The generator never blocks saving; strength is informational only.
 - **Green when:** G1 to G4, G6.
 - **Commit:** `feat: T6.5 password generator`
 
