@@ -65,8 +65,8 @@ Status values: TODO, IN PROGRESS, GREEN, BLOCKED. Fill in the commit hash when g
 | T6.4 | Damaged entries | T6.3 | GREEN | 3e11909 |
 | T6.5 | Password generator | T6.4 | GREEN | c7c516a |
 | T6.6 | OTP parsing and codes | T6.5 | GREEN | 8ff781b |
-| T6.7 | OTP separation | T6.6 | GREEN | |
-| T6.8 | Conflict detection and resolution | T6.7 | TODO | |
+| T6.7 | OTP separation | T6.6 | GREEN | 651db6b |
+| T6.8 | Conflict detection and resolution | T6.7 | GREEN | |
 | T7.1 | Commit timing | T6.8 | TODO | |
 | T7.2 | Pull | T7.1 | TODO | |
 | T7.3 | Push and retry | T7.2 | TODO | |
@@ -685,15 +685,15 @@ Each task gives its feature, its spec reference, its test cases, and its green c
 - **Feature:** when the same entry changed on both sides, order the versions by git history, keep the latest as the entry, and keep older versions as conflict copies with `conflictOf`. Resolve with "use current" or "use older".
 - **Spec:** 04 section 4.9; 08 test 8.
 - **Tests:**
-  - [ ] T6.8-01 Two versions of one entry, changed on two devices: the later commit is the entry; the earlier becomes a conflict copy with `conflictOf`.
-  - [ ] T6.8-02 Ordering uses git history, not `rev` or timestamps (a case where the clock is wrong).
-  - [ ] T6.8-03 Three versions produce two conflict copies, oldest first.
-  - [ ] T6.8-04 An edit conflicting with a delete keeps the edit.
-  - [ ] T6.8-05 "Use current" keeps the current version and deletes the older copy.
-  - [ ] T6.8-06 "Use older" makes the older version current and deletes the copy.
-  - [ ] T6.8-07 While any conflict is unresolved, sync is refused with exit 9 (core returns `Conflicts(count)`).
-  - [ ] T6.8-08 No version is silently discarded.
-  - [ ] T6.8-09 The device list is never merged this way.
+  - [x] T6.8-01 Two versions of one entry, changed on two devices: the later commit is the entry; the earlier becomes a conflict copy with `conflictOf`.
+  - [x] T6.8-02 Ordering uses git history, not `rev` or timestamps (a case where the clock is wrong).
+  - [x] T6.8-03 Three versions produce two conflict copies, oldest first.
+  - [x] T6.8-04 An edit conflicting with a delete keeps the edit.
+  - [x] T6.8-05 "Use current" keeps the current version and deletes the older copy.
+  - [x] T6.8-06 "Use older" makes the older version current and deletes the copy.
+  - [x] T6.8-07 While any conflict is unresolved, sync is refused with exit 9 (core returns `Conflicts(count)`).
+  - [x] T6.8-08 No version is silently discarded.
+  - [x] T6.8-09 The device list is never merged this way.
 - **Green when:** G1 to G4, G6.
 - **Commit:** `feat: T6.8 conflict detection and resolution`
 

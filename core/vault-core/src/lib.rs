@@ -1,6 +1,7 @@
 pub mod approve;
 pub mod canonical_json;
 pub mod concurrent;
+pub mod conflicts;
 pub mod data_dir;
 pub mod device_key;
 pub mod device_list;

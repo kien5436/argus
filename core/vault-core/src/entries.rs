@@ -237,6 +237,17 @@ impl<'a> Entries<'a> {
         Ok(())
     }
 
+    /// Write `entry` under its current id: re-sign, re-encrypt with a fresh
+    /// file key, rewrite the file. Unlike [`update`], the caller supplies
+    /// the full entry (conflict resolution and pull restore paths, T6.8).
+    /// Nothing is committed (T7.1 owns commit timing).
+    pub fn put(&self, entry: &mut Entry) -> Result<(), Error> {
+        if crate::encodings::validate_id(entry.id()).is_err() {
+            return Err(Error::Invalid("id"));
+        }
+        self.store(entry)
+    }
+
     /// Sign, encrypt and write `entry` under its current id.
     fn store(&self, entry: &mut Entry) -> Result<(), Error> {
         let signing = self.vault.signing_key().map_err(|e| match e {
