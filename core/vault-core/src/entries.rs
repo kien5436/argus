@@ -1,0 +1,155 @@
+//! Entry CRUD over `<id>.arg` files (T6.1; spec 03 section 3.4).
+//!
+//! [`Entries`] borrows an unlocked [`Vault`](crate::vault::Vault), so every
+//! write is signed by this device and encrypted to the newest verified
+//! recipient set. Nothing here commits: T7.1 owns commit timing, so callers
+//! (pull/push) commit after batching changes.
+
+use crate::encodings::generate_id;
+use crate::entry::Entry;
+use crate::vault::Vault;
+use std::fmt;
+
+/// Entry-store failure. Static reasons only: never secrets or entry text.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    NotFound,
+    Damaged(&'static str),
+    TooLarge,
+    UnknownSigner,
+    VerificationFailed(&'static str),
+    DeviceKey(crate::device_key::Error),
+    Io(&'static str),
+    Invalid(&'static str),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::NotFound => write!(f, "entry not found"),
+            Error::Damaged(r) => write!(f, "damaged entry: {r}"),
+            Error::TooLarge => write!(f, "entry exceeds 1 MiB"),
+            Error::UnknownSigner => {
+                write!(f, "security alert: entry signer is not a trusted device")
+            }
+            Error::VerificationFailed(r) => write!(f, "VerificationFailed({r}"),
+            Error::DeviceKey(_) => write!(f, "device key failed"),
+            Error::Io(r) => write!(f, "entry io error: {r}"),
+            Error::Invalid(r) => write!(f, "invalid entry: {r}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Entry store bound to an unlocked vault.
+pub struct Entries<'a> {
+    vault: &'a Vault<'a>,
+}
+
+impl<'a> Entries<'a> {
+    pub(crate) fn new(vault: &'a Vault<'a>) -> Self {
+        Self { vault }
+    }
+
+    /// Create an entry: assign a fresh random id, sign, encrypt to the
+    /// verified recipients, and write `<id>.arg`. Returns the id.
+    pub fn create(
+        &self,
+        entry: &mut Entry,
+        rng: &mut impl rand::CryptoRng,
+    ) -> Result<String, Error> {
+        let id = generate_id(&mut *rng);
+        entry.set_id(&id);
+        self.store(entry)?;
+        Ok(id)
+    }
+
+    /// Read and decrypt `id`, verifying its signature against the current
+    /// verified list. The file name must equal the entry id (03 §3.4).
+    pub fn get(&self, id: &str) -> Result<Entry, Error> {
+        let bytes = std::fs::read(self.vault.work_dir().join(format!("{id}.arg")))
+            .map_err(|_| Error::NotFound)?;
+        self.open(&bytes, Some(id))
+    }
+
+    /// Update `id`: load it, apply `mutate`, bump `rev`, re-sign and
+    /// re-encrypt with a fresh file key, and rewrite the file.
+    pub fn update(
+        &self,
+        id: &str,
+        now: &str,
+        mutate: impl FnOnce(&mut Entry),
+    ) -> Result<Entry, Error> {
+        let mut entry = self.get(id)?;
+        mutate(&mut entry);
+        entry.prepare_edit(now);
+        self.store(&mut entry)?;
+        Ok(entry)
+    }
+
+    /// Delete `id`. The file is removed; old ciphertext stays in git
+    /// history. A later commit (T7.1) stages the removal.
+    pub fn delete(&self, id: &str) -> Result<(), Error> {
+        std::fs::remove_file(self.vault.work_dir().join(format!("{id}.arg")))
+            .map_err(|_| Error::NotFound)?;
+        Ok(())
+    }
+
+    /// Sign, encrypt and write `entry` under its current id.
+    fn store(&self, entry: &mut Entry) -> Result<(), Error> {
+        let signing = self.vault.signing_key().map_err(|e| match e {
+            crate::vault::Error::DeviceKey(d) => Error::DeviceKey(d),
+            _ => Error::Invalid("sign"),
+        })?;
+        entry
+            .sign(self.vault.device_id(), &signing)
+            .map_err(|_| Error::Invalid("sign"))?;
+        let plaintext = entry.encode().map_err(|e| match e {
+            crate::entry::Error::TooLarge => Error::TooLarge,
+            _ => Error::Invalid("encode"),
+        })?;
+        let env = self
+            .vault
+            .list()
+            .encrypt(&plaintext)
+            .map_err(|_| Error::Invalid("encrypt"))?;
+        let path = self.vault.work_dir().join(format!("{}.arg", entry.id()));
+        crate::data_dir::write_file(&path, &env).map_err(|_| Error::Io("write entry"))?;
+        Ok(())
+    }
+
+    /// Decrypt `bytes`, parse, check the file-name/id match, and verify the
+    /// signature. A signer outside the verified list is a security alert,
+    /// never a damaged entry (03 section 3.4).
+    fn open(&self, bytes: &[u8], expected_id: Option<&str>) -> Result<Entry, Error> {
+        let secret = self.vault.enc_secret_copy().map_err(|e| match e {
+            crate::vault::Error::DeviceKey(d) => Error::DeviceKey(d),
+            _ => Error::Invalid("key"),
+        })?;
+        let padded = crate::envelope::decrypt(bytes, &self.vault.keys().enc_public, &secret)
+            .map_err(|e| match e {
+                crate::envelope::Error::DecryptFailed => Error::Damaged("decrypt"),
+                _ => Error::Damaged("envelope"),
+            })?;
+        // `secret` zeroises on drop at scope end.
+        let entry = Entry::decode(&padded).map_err(|e| match e {
+            crate::entry::Error::TooLarge => Error::TooLarge,
+            _ => Error::Damaged("schema"),
+        })?;
+        if let Some(want) = expected_id {
+            if entry.id() != want {
+                return Err(Error::Damaged("id"));
+            }
+        }
+        self.vault
+            .list()
+            .verify_entry(&entry)
+            .map_err(|e| match e {
+                crate::recipients::Error::UnknownSigner => Error::UnknownSigner,
+                crate::recipients::Error::VerificationFailed(r) => Error::VerificationFailed(r),
+                crate::recipients::Error::Encrypt(r) => Error::Invalid(r),
+            })?;
+        Ok(entry)
+    }
+}

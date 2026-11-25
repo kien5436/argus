@@ -59,7 +59,7 @@ Status values: TODO, IN PROGRESS, GREEN, BLOCKED. Fill in the commit hash when g
 | T5.4 | verify anchor | T5.3 | GREEN | 96bb149 |
 | T5.5 | reconcile | T5.4 | GREEN | 5ca151d |
 | T5.6 | concurrent device-list changes | T5.5 | GREEN | |
-| T6.1 | Entry create, read, update, delete | T5.6 | TODO | |
+| T6.1 | Entry create, read, update, delete | T5.6 | GREEN | |
 | T6.2 | Index and search | T6.1 | TODO | |
 | T6.3 | Index maintenance and lock | T6.2 | TODO | |
 | T6.4 | Damaged entries | T6.3 | TODO | |

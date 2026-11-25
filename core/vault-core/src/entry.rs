@@ -222,6 +222,17 @@ impl Entry {
         self.rev
     }
 
+    /// Entry id. Must equal the file name without `.arg` (03 section 3.4).
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// Replace the entry id. Used once at creation to assign the random id;
+    /// never changes afterwards.
+    pub fn set_id(&mut self, id: &str) {
+        self.id = id.to_owned();
+    }
+
     pub fn updated(&self) -> &str {
         &self.updated
     }
