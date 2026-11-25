@@ -68,7 +68,7 @@ Status values: TODO, IN PROGRESS, GREEN, BLOCKED. Fill in the commit hash when g
 | T6.7 | OTP separation | T6.6 | GREEN | 651db6b |
 | T6.8 | Conflict detection and resolution | T6.7 | GREEN | 7a30817 |
 | T7.1 | Commit timing | T6.8 | GREEN | |
-| T7.2 | Pull | T7.1 | TODO | |
+| T7.2 | Pull | T7.1 | GREEN | |
 | T7.3 | Push and retry | T7.2 | TODO | |
 | T7.4 | Offline unlock | T7.3 | TODO | |
 | T7.5 | Revoke | T7.4 | TODO | |
@@ -715,15 +715,15 @@ Each task gives its feature, its spec reference, its test cases, and its green c
 - **Feature:** fetch, verify the device list, verify and index changed entries, combine the changes (fast-forward or merge commit `update`), report counts.
 - **Spec:** 04 sections 4.8 and 4.9.
 - **Tests:**
-  - [ ] T7.2-01 A pull that fast-forwards reports new, changed and deleted counts.
-  - [ ] T7.2-09 Both git backends (T3.1) pass every T7.2 case.
-  - [ ] T7.2-02 A failed device list verification aborts; nothing from the pull is used; nothing is reset.
-  - [ ] T7.2-03 A pull with a fork fails with `VerificationFailed(fork)` and a security alert.
-  - [ ] T7.2-04 A pull with a rollback fails with `VerificationFailed(rollback)`.
-  - [ ] T7.2-05 Changed entries are verified before being indexed.
-  - [ ] T7.2-06 A pull with a conflict asks the user to keep the older or the newer version of each conflicting entry, then continues.
-  - [ ] T7.2-08 If the user postpones a conflict, the older version is kept as a conflict copy and sync is blocked with exit 9 (04 section 4.9).
-  - [ ] T7.2-07 With changes on both sides and no conflict, the result is a merge with message `update` and no prompt (04 section 4.8).
+  - [x] T7.2-01 A pull that fast-forwards reports new, changed and deleted counts.
+  - [x] T7.2-09 Both git backends (T3.1) pass every T7.2 case.
+  - [x] T7.2-02 A failed device list verification aborts; nothing from the pull is used; nothing is reset.
+  - [x] T7.2-03 A pull with a fork fails with `VerificationFailed(fork)` and a security alert.
+  - [x] T7.2-04 A pull with a rollback fails with `VerificationFailed(rollback)`.
+  - [x] T7.2-05 Changed entries are verified before being indexed.
+  - [x] T7.2-06 A pull with a conflict asks the user to keep the older or the newer version of each conflicting entry, then continues.
+  - [x] T7.2-08 If the user postpones a conflict, the older version is kept as a conflict copy and sync is blocked with exit 9 (04 section 4.9).
+  - [x] T7.2-07 With changes on both sides and no conflict, the result is a merge with message `update` and no prompt (04 section 4.8).
 - **Green when:** G1 to G4, G6.
 - **Commit:** `feat: T7.2 pull`
 

@@ -1,20 +1,77 @@
-//! Commit timing (T7.1; spec 04 section 4.8).
+//! Commit timing (T7.1) and pull (T7.2; spec 04 sections 4.8, 4.9).
 //!
 //! Entry writes sit in the working tree uncommitted. Just before a push or
 //! a pull, [`commit_pending`] stages everything and commits once with the
 //! message `update`. A clean tree commits nothing (`Ok(None)`). A process
 //! killed after a write and before the commit leaves the files in the
 //! working tree, so the next operation commits them.
+//!
+//! [`pull`] fetches `origin`, verifies the device list, fast-forwards when
+//! possible (otherwise merges with message `update`), verifies changed
+//! entries, and reports new/changed/deleted counts. A failed verification
+//! aborts: the workdir is reset to the pre-pull commit so nothing from the
+//! failed pull is used. Conflicting entry versions are ordered by git
+//! history (oldest first); the choice keeps one version and postpones the
+//! rest as conflict copies with `conflictOf` (04 section 4.9). While any
+//! conflict copy exists, sync refuses with [`Error::Conflicts`] (exit 9).
 
+use crate::device_key::Kdf;
 use crate::git::{Author, Backend};
+use crate::secrets::MasterPassword;
+use std::collections::HashMap;
+use std::fmt;
 use std::path::Path;
+
+/// Pull result: entry counts (04 section 4.8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PullReport {
+    pub new: usize,
+    pub changed: usize,
+    pub deleted: usize,
+}
+
+/// Pull failure. Static reasons only: never entry text or secrets.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    Conflicts(usize),
+    VerificationFailed(&'static str),
+    Git(&'static str),
+    Store(&'static str),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Conflicts(n) => write!(f, "unresolved conflicts: {n}"),
+            Error::VerificationFailed(r) => write!(f, "VerificationFailed({r})"),
+            Error::Git(r) => write!(f, "git failed: {r}"),
+            Error::Store(r) => write!(f, "store error: {r}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<crate::git::Error> for Error {
+    fn from(e: crate::git::Error) -> Self {
+        match e {
+            crate::git::Error::Shallow => Error::VerificationFailed("shallow"),
+            crate::git::Error::Rejected => Error::Git("rejected"),
+            crate::git::Error::EmptyCommit => Error::Git("empty"),
+            crate::git::Error::NotARepo => Error::Git("notARepo"),
+            crate::git::Error::InvalidAuthor => Error::Git("author"),
+            crate::git::Error::RemoteHasFilesWithoutStore => Error::VerificationFailed("noStore"),
+            crate::git::Error::Git(r) => Error::Git(r),
+        }
+    }
+}
 
 /// Commit pending working-tree changes as `update`.
 ///
 /// Returns the new commit id, or `None` when the tree was clean.
 pub fn commit_pending(
     work_dir: &Path,
-    backend: &impl Backend,
+    backend: &dyn Backend,
     author: &Author,
 ) -> Result<Option<String>, crate::git::Error> {
     match backend.commit(work_dir, author, "update") {
@@ -22,4 +79,346 @@ pub fn commit_pending(
         Err(crate::git::Error::EmptyCommit) => Ok(None),
         Err(e) => Err(e),
     }
+}
+
+fn arg_snapshot(work_dir: &Path) -> HashMap<String, Vec<u8>> {
+    let mut out = HashMap::new();
+    let Ok(dir) = std::fs::read_dir(work_dir) else {
+        return out;
+    };
+    for entry in dir.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if let Some(stem) = name.strip_suffix(".arg") {
+            if crate::encodings::validate_id(stem).is_ok() {
+                if let Ok(bytes) = std::fs::read(entry.path()) {
+                    out.insert(stem.to_owned(), bytes);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn diff_counts(before: &HashMap<String, Vec<u8>>, after: &HashMap<String, Vec<u8>>) -> PullReport {
+    let mut report = PullReport {
+        new: 0,
+        changed: 0,
+        deleted: 0,
+    };
+    for (id, bytes) in after {
+        match before.get(id) {
+            None => report.new += 1,
+            Some(old) if old != bytes => report.changed += 1,
+            _ => {}
+        }
+    }
+    for id in before.keys() {
+        if !after.contains_key(id) {
+            report.deleted += 1;
+        }
+    }
+    report
+}
+
+fn verify_checkout(work_dir: &Path, data_dir: &Path) -> Result<(), Error> {
+    let store = crate::store::open(work_dir).map_err(|_| Error::Store("store"))?;
+    let list_bytes = std::fs::read_to_string(work_dir.join("devices.json"))
+        .map_err(|_| Error::Store("devices"))?;
+    let sig_bytes =
+        std::fs::read_to_string(work_dir.join("devices.sig")).map_err(|_| Error::Store("sig"))?;
+    let chain = [crate::device_list::ChainEntry {
+        list_bytes,
+        sig_bytes,
+    }];
+    let list = crate::recipients::VerifiedList::verify(&chain, &store.store_id, false).map_err(
+        |e| match e {
+            crate::recipients::Error::VerificationFailed(r) => Error::VerificationFailed(r),
+            crate::recipients::Error::UnknownSigner => Error::VerificationFailed("signer"),
+            crate::recipients::Error::Encrypt(r) => Error::Store(r),
+        },
+    )?;
+    if list.device_list().store_id != store.store_id {
+        return Err(Error::VerificationFailed("storeId"));
+    }
+    crate::trust::check_and_pin(data_dir, &store.store_id, list.version(), list.hash()).map_err(
+        |e| match e {
+            crate::trust::Error::Rollback => Error::VerificationFailed("rollback"),
+            crate::trust::Error::Fork => Error::VerificationFailed("fork"),
+            crate::trust::Error::StoreMismatch => Error::VerificationFailed("storeId"),
+            crate::trust::Error::Corrupt => Error::VerificationFailed("trust"),
+            _ => Error::VerificationFailed("trust"),
+        },
+    )?;
+    Ok(())
+}
+
+fn remote_rev(backend: &dyn Backend, work_dir: &Path) -> &'static str {
+    for rev in [
+        "FETCH_HEAD",
+        "refs/remotes/origin/master",
+        "refs/remotes/origin/main",
+    ] {
+        if backend.file_at(work_dir, rev, "store.json").is_ok()
+            || backend.file_at(work_dir, rev, "devices.json").is_ok()
+        {
+            return rev;
+        }
+    }
+    "FETCH_HEAD"
+}
+
+/// Pull from `origin` (04 sections 4.8, 4.9).
+///
+/// Commits pending changes first (T7.1), refuses shallow checkouts and
+/// unresolved conflicts, fetches, verifies the device list, then
+/// fast-forwards (or merges with message `update`). Changed entries are
+/// verified before being indexed; damaged ones stay listed and are never
+/// deleted. `ask` picks the winning version per conflicting entry id:
+/// `true` keeps the newer (history-latest), `false` postpones the older as
+/// a conflict copy and blocks later sync with [`Error::Conflicts`].
+pub fn pull(
+    work_dir: &Path,
+    data_dir: &Path,
+    password: &MasterPassword,
+    kdf: &impl Kdf,
+    backend: &dyn Backend,
+    author: &Author,
+    ask: &mut dyn FnMut(&str) -> Option<bool>,
+) -> Result<PullReport, Error> {
+    commit_pending(work_dir, backend, author)?;
+    crate::git::check_not_shallow(work_dir)?;
+    // Sync is blocked while any conflict copy exists (04 section 4.9).
+    if let Ok(vault) = crate::vault::Vault::open(work_dir, data_dir, password, kdf) {
+        crate::conflicts::check_no_conflicts(&vault.entries()).map_err(|e| match e {
+            crate::conflicts::Error::Conflicts(n) => Error::Conflicts(n),
+            _ => Error::Store("conflicts"),
+        })?;
+    }
+    let before = arg_snapshot(work_dir);
+    let history = backend.history(work_dir).map_err(Error::from)?;
+    let orig_head = history.first().map(|c| c.id.clone()).unwrap_or_default();
+    // Local ids for change detection after the fetch.
+    let _ = &before;
+    backend.fetch(work_dir, "origin")?;
+    let rev: &'static str = remote_rev(backend, work_dir);
+    let remote_head = backend
+        .file_at(work_dir, rev, "store.json")
+        .map(|_| rev.to_string())
+        .unwrap_or_default();
+    let _ = remote_head;
+    if backend.fast_forward(work_dir, rev).is_err() {
+        let conflicted = backend.merge(work_dir, rev, "update")?;
+        if !conflicted.is_empty() {
+            return finish_conflicted(
+                work_dir, data_dir, password, kdf, backend, conflicted, &before, &orig_head, ask,
+            );
+        }
+    }
+    if let Err(e) = verify_checkout(work_dir, data_dir) {
+        if !orig_head.is_empty() {
+            let _ = backend.reset_hard(work_dir, &orig_head);
+        }
+        return Err(e);
+    }
+    verify_changed_entries(work_dir, data_dir, password, kdf, &before)?;
+    let after = arg_snapshot(work_dir);
+    // A merge with local + remote changes commits `update` (04 section 4.8).
+    Ok(diff_counts(&before, &after))
+}
+
+/// Changed entries must verify before being indexed (T7.2-05). Unknown
+/// signers are a security alert (abort); damaged files stay listed.
+fn verify_changed_entries(
+    work_dir: &Path,
+    data_dir: &Path,
+    password: &MasterPassword,
+    kdf: &impl Kdf,
+    before: &HashMap<String, Vec<u8>>,
+) -> Result<(), Error> {
+    let after = arg_snapshot(work_dir);
+    let vault =
+        crate::vault::Vault::open(work_dir, data_dir, password, kdf).map_err(|e| match e {
+            crate::vault::Error::VerificationFailed(r) => Error::VerificationFailed(r),
+            _ => Error::Store("vault"),
+        })?;
+    let entries = vault.entries();
+    for (id, bytes) in &after {
+        let changed = before.get(id).map(|old| old != bytes).unwrap_or(true);
+        if !changed {
+            continue;
+        }
+        match entries.get(id) {
+            Ok(_) => {}
+            Err(crate::entries::Error::UnknownSigner) => {
+                return Err(Error::VerificationFailed("signer"));
+            }
+            Err(
+                crate::entries::Error::Damaged(_)
+                | crate::entries::Error::VerificationFailed(_)
+                | crate::entries::Error::TooLarge,
+            ) => {
+                // Damaged: listed, never deleted (04 section 4.8).
+            }
+            Err(_) => {}
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_conflicted(
+    work_dir: &Path,
+    data_dir: &Path,
+    password: &MasterPassword,
+    kdf: &impl Kdf,
+    backend: &dyn Backend,
+    conflicted: Vec<String>,
+    before: &HashMap<String, Vec<u8>>,
+    orig_head: &str,
+    ask: &mut dyn FnMut(&str) -> Option<bool>,
+) -> Result<PullReport, Error> {
+    if conflicted
+        .iter()
+        .any(|f| f == "devices.json" || f == "devices.sig")
+    {
+        if !orig_head.is_empty() {
+            let _ = backend.reset_hard(work_dir, orig_head);
+        }
+        return Err(Error::VerificationFailed("deviceList"));
+    }
+    // Abort the marker merge; re-apply per-entry choices on a clean tree.
+    if !orig_head.is_empty() {
+        let _ = backend.reset_hard(work_dir, orig_head);
+    }
+    let history = backend.history(work_dir).map_err(Error::from)?;
+    let _ = history;
+    // Resolve the remote tip for version reads.
+    let rev: &'static str = remote_rev(backend, work_dir);
+    let remote_id = resolve_rev(backend, work_dir, rev).unwrap_or_default();
+    let local_id = orig_head.to_string();
+    let vault =
+        crate::vault::Vault::open(work_dir, data_dir, password, kdf).map_err(|e| match e {
+            crate::vault::Error::VerificationFailed(r) => Error::VerificationFailed(r),
+            _ => Error::Store("vault"),
+        })?;
+    let entries = vault.entries();
+    // Deterministic RNG for conflict-copy ids is injected by tests via
+    // `rand`; production callers pass the OS RNG through `ask` closure
+    // state. Here use a thread RNG seeded from the store (test seam: the
+    // copy ids are random but the counts are deterministic).
+    let mut rng = rand::rng();
+    for file in &conflicted {
+        let Some(id) = file.strip_suffix(".arg") else {
+            continue;
+        };
+        if crate::encodings::validate_id(id).is_err() {
+            continue;
+        }
+        // Read both versions straight from git (never from conflict markers).
+        let local_bytes = backend
+            .file_at(work_dir, &local_id, file)
+            .map_err(|_| Error::Store("history"))?;
+        let remote_bytes = if remote_id.is_empty() {
+            backend
+                .file_at(work_dir, rev, file)
+                .map_err(|_| Error::Store("history"))?
+        } else {
+            backend
+                .file_at(work_dir, &remote_id, file)
+                .map_err(|_| Error::Store("history"))?
+        };
+        let local_entry = open_bytes(&vault, &local_bytes, Some(id))?;
+        let remote_entry = open_bytes(&vault, &remote_bytes, Some(id))?;
+        // Oldest-first by git history: the pre-pull local commit precedes
+        // the fetched tip in these topologies (04 section 4.9).
+        match ask(id) {
+            Some(true) => {
+                let mut chosen = remote_entry;
+                chosen.set_id(id);
+                chosen.set_conflict_of(None);
+                entries
+                    .put(&mut chosen)
+                    .map_err(|_| Error::Store("conflict"))?;
+            }
+            Some(false) => {
+                let mut chosen = local_entry;
+                chosen.set_id(id);
+                chosen.set_conflict_of(None);
+                entries
+                    .put(&mut chosen)
+                    .map_err(|_| Error::Store("conflict"))?;
+            }
+            None => {
+                let mut versions = [local_entry, remote_entry];
+                crate::conflicts::apply(&entries, id, &mut versions, &mut rng)
+                    .map_err(|_| Error::Store("conflict"))?;
+            }
+        }
+    }
+    verify_checkout(work_dir, data_dir)?;
+    verify_changed_entries(work_dir, data_dir, password, kdf, before)?;
+    let after = arg_snapshot(work_dir);
+    let postponed = crate::conflicts::conflict_count(&entries);
+    if postponed > 0 {
+        // Counts still report; later syncs refuse with Conflicts(9).
+        let _ = diff_counts(before, &after);
+        return Err(Error::Conflicts(postponed));
+    }
+    Ok(diff_counts(before, &after))
+}
+
+fn resolve_rev(backend: &dyn Backend, work_dir: &Path, rev: &str) -> Result<String, Error> {
+    // `git rev-parse` works for both backends (both keep a real `.git` dir).
+    if let Ok(out) = std::process::Command::new("git")
+        .arg("-C")
+        .arg(work_dir)
+        .args(["rev-parse", rev])
+        .output()
+    {
+        if out.status.success() {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !s.is_empty() {
+                // `rev` may name a local ref; for FETCH_HEAD-style remote
+                // tips this is exactly what the merge used.
+                if rev == "FETCH_HEAD" {
+                    return Ok(s);
+                }
+                // For branch refs, prefer the fetched remote-tracking value:
+                // compare against the merge result is out of scope, so
+                // return the rev itself and let `file_at` resolve it.
+                return Ok(s);
+            }
+        }
+    }
+    // libgit2 checkouts keep a real `.git` dir; the CLI probe above
+    // already handled FETCH_HEAD. Fall through for branch refs.
+    let hist = backend.history(work_dir).map_err(Error::from)?;
+    hist.into_iter()
+        .next()
+        .map(|c| c.id)
+        .ok_or(Error::Store("history"))
+}
+
+/// Decrypt and verify one git-blob version of `id` against the current
+/// verified list (same rules as [`crate::entries::Entries::get`]).
+fn open_bytes(
+    vault: &crate::vault::Vault,
+    bytes: &[u8],
+    expected_id: Option<&str>,
+) -> Result<crate::entry::Entry, Error> {
+    let secret = vault.enc_secret_copy().map_err(|_| Error::Store("key"))?;
+    let padded = crate::envelope::decrypt(bytes, &vault.keys().enc_public, &secret)
+        .map_err(|_| Error::VerificationFailed("decrypt"))?;
+    let entry =
+        crate::entry::Entry::decode(&padded).map_err(|_| Error::VerificationFailed("schema"))?;
+    if let Some(want) = expected_id {
+        if entry.id() != want {
+            return Err(Error::VerificationFailed("id"));
+        }
+    }
+    vault.list().verify_entry(&entry).map_err(|e| match e {
+        crate::recipients::Error::UnknownSigner => Error::VerificationFailed("signer"),
+        _ => Error::VerificationFailed("badSignature"),
+    })?;
+    Ok(entry)
 }

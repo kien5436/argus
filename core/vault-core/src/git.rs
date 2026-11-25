@@ -135,6 +135,18 @@ pub trait Backend {
     fn fast_forward(&self, path: &Path, rev: &str) -> Result<(), Error>;
     /// True when the checkout has a `.git/shallow` marker.
     fn is_shallow(&self, path: &Path) -> bool;
+    /// Hard-reset the workdir to `rev` (used to discard a failed pull).
+    /// Default refuses; backends override with a real `reset --hard`.
+    fn reset_hard(&self, path: &Path, rev: &str) -> Result<(), Error> {
+        let _ = (path, rev);
+        Err(Error::Git("reset unsupported"))
+    }
+    /// Merge `rev` into the current branch with `message`, returning the
+    /// conflicting file names (empty when clean). Default: refused.
+    fn merge(&self, path: &Path, rev: &str, message: &str) -> Result<Vec<String>, Error> {
+        let _ = (path, rev, message);
+        Err(Error::Git("merge unsupported"))
+    }
 }
 
 /// What `init` found at the remote root (spec 04 section 4.1).
@@ -434,6 +446,82 @@ impl Backend for SystemBackend {
     fn is_shallow(&self, path: &Path) -> bool {
         check_not_shallow(path).is_err()
     }
+
+    fn reset_hard(&self, path: &Path, rev: &str) -> Result<(), Error> {
+        let repo = libgit2_error(git2::Repository::open(path))?;
+        let target = libgit2_error(repo.revparse_single(rev))?;
+        let target = libgit2_error(target.peel_to_commit())?;
+        libgit2_error(repo.checkout_tree(
+            target.as_object(),
+            Some(git2::build::CheckoutBuilder::new().force()),
+        ))?;
+        libgit2_error(repo.reset(
+            target.as_object(),
+            git2::ResetType::Hard,
+            Some(&mut git2::build::CheckoutBuilder::new().force()),
+        ))?;
+        Ok(())
+    }
+
+    fn merge(&self, path: &Path, rev: &str, message: &str) -> Result<Vec<String>, Error> {
+        let repo = libgit2_error(git2::Repository::open(path))?;
+        let head = libgit2_error(repo.head())?;
+        let local = libgit2_error(head.peel_to_commit())?;
+        let target_obj = libgit2_error(repo.revparse_single(rev))?;
+        let target = libgit2_error(target_obj.peel_to_commit())?;
+        let base = match repo.merge_base(local.id(), target.id()) {
+            Ok(b) => b,
+            Err(_) => return Err(Error::Git("no merge base")),
+        };
+        if base == target.id() {
+            return Ok(Vec::new());
+        }
+        let opts = git2::MergeOptions::new();
+        let mut index = libgit2_error(repo.merge_commits(&local, &target, Some(&opts)))?;
+        if index.has_conflicts() {
+            let mut files = Vec::new();
+            for c in index.conflicts().into_iter().flatten().flatten() {
+                let e = c.our.as_ref().or(c.their.as_ref()).or(c.ancestor.as_ref());
+                if let Some(e) = e {
+                    if let Ok(s) = std::str::from_utf8(&e.path) {
+                        files.push(s.to_string());
+                    }
+                }
+            }
+            // Materialise conflict markers in the workdir (checkout with
+            // conflicts) so callers can read both versions from git.
+            let mut co = git2::build::CheckoutBuilder::new();
+            co.force().allow_conflicts(true);
+            // Write the merge index with conflicts to the workdir.
+            let tree_id = libgit2_error(index.write_tree_to(&repo))?;
+            let tree = libgit2_error(repo.find_tree(tree_id))?;
+            let _ = repo.checkout_tree(tree.as_object(), Some(&mut co));
+            let _ = (message, base);
+            return Ok(files);
+        }
+        // Clean merge: create merge commit with two parents.
+        let tree_id = libgit2_error(index.write_tree_to(&repo))?;
+        let tree = libgit2_error(repo.find_tree(tree_id))?;
+        let sig = libgit2_error(repo.signature())?;
+        let update = repo.refname_to_id("HEAD").ok();
+        let branch = head.shorthand().unwrap_or("master").to_string();
+        drop(head);
+        let _ = libgit2_error(repo.commit(
+            Some(&format!("refs/heads/{branch}")),
+            &sig,
+            &sig,
+            message,
+            &tree,
+            &[&local, &target],
+        ))?;
+        // Checkout the merged tree.
+        libgit2_error(repo.checkout_tree(
+            tree.as_object(),
+            Some(git2::build::CheckoutBuilder::new().force()),
+        ))?;
+        let _ = update;
+        Ok(Vec::new())
+    }
 }
 
 fn libgit2_error<T>(r: Result<T, git2::Error>) -> Result<T, Error> {
@@ -623,6 +711,41 @@ impl Backend for Libgit2Backend {
 
     fn is_shallow(&self, path: &Path) -> bool {
         check_not_shallow(path).is_err()
+    }
+
+    fn reset_hard(&self, path: &Path, rev: &str) -> Result<(), Error> {
+        let bin = git_bin()?;
+        let out = Command::new(&bin)
+            .arg("-C")
+            .arg(path)
+            .args(["reset", "--hard", rev])
+            .output()
+            .map_err(|_| Error::Git("spawn failed"))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(Error::Git("reset failed"))
+        }
+    }
+
+    fn merge(&self, path: &Path, rev: &str, message: &str) -> Result<Vec<String>, Error> {
+        let bin = git_bin()?;
+        let out = Command::new(&bin)
+            .arg("-C")
+            .arg(path)
+            .args(["merge", "--no-ff", "-m", message, rev])
+            .output()
+            .map_err(|_| Error::Git("spawn failed"))?;
+        if out.status.success() {
+            return Ok(Vec::new());
+        }
+        let names = run_git(path, &["diff", "--name-only", "--diff-filter=U"])?;
+        Ok(names
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect())
     }
 }
 
