@@ -280,6 +280,39 @@ impl Entry {
         }
     }
 
+    /// TOTP code for this entry at `unix_time` plus seconds remaining in the
+    /// period. Refused for HOTP entries (use [`Entry::advance_hotp`]).
+    pub fn totp_code(&self, unix_time: u64) -> Result<(crate::secrets::OtpCode, u64), Error> {
+        let o = self.as_otp()?;
+        let period = o.period.unwrap_or(crate::otp::DEFAULT_PERIOD);
+        if o.counter.is_some() || period == 0 {
+            return Err(Error::Invalid("period/counter"));
+        }
+        let secret = crate::otp::decode_secret(&o.secret).map_err(map_otp)?;
+        crate::otp::totp(&secret, unix_time, period, o.algorithm, o.digits).map_err(map_otp)
+    }
+
+    /// Generate the HOTP code for the current counter, then advance the
+    /// counter and bump `rev`. The caller persists the entry; the commit
+    /// follows T7.1 timing. Refused for TOTP entries.
+    pub fn advance_hotp(&mut self, updated: &str) -> Result<crate::secrets::OtpCode, Error> {
+        let (secret, counter, algorithm, digits) = match &self.data {
+            Data::Otp(o) => {
+                let counter = o.counter.ok_or(Error::Invalid("period/counter"))?;
+                let secret = crate::otp::decode_secret(&o.secret).map_err(map_otp)?;
+                (secret, counter, o.algorithm, o.digits)
+            }
+            _ => return Err(Error::Invalid("type")),
+        };
+        let code = crate::otp::hotp(&secret, counter, algorithm, digits).map_err(map_otp)?;
+        let next = counter.checked_add(1).ok_or(Error::Invalid("counter"))?;
+        if let Data::Otp(o) = &mut self.data {
+            o.counter = Some(next);
+        }
+        self.prepare_edit(updated);
+        Ok(code)
+    }
+
     /// Sign this entry as `device_id`, replacing any existing signature.
     ///
     /// Signs the canonical JSON of the entry without `sig` under the
@@ -462,6 +495,13 @@ impl Entry {
 
 fn to_data_value<T: Serialize>(v: &T) -> Result<Value, Error> {
     serde_json::to_value(v).map_err(|_| Error::Invalid("schema"))
+}
+
+/// Preserve the OTP module's static reason when surfacing it as an entry error.
+fn map_otp(e: crate::otp::Error) -> Error {
+    match e {
+        crate::otp::Error::Invalid(reason) => Error::Invalid(reason),
+    }
 }
 
 fn check_otp(digits: u8, period: Option<u64>, counter: Option<u64>) -> Result<(), Error> {

@@ -14,6 +14,7 @@ pub mod identity;
 pub mod init;
 pub mod join;
 pub mod net_retry;
+pub mod otp;
 pub mod recipients;
 pub mod reconcile;
 pub mod remote;

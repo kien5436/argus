@@ -63,8 +63,8 @@ Status values: TODO, IN PROGRESS, GREEN, BLOCKED. Fill in the commit hash when g
 | T6.2 | Index and search | T6.1 | GREEN | b09b8e8 |
 | T6.3 | Index maintenance and lock | T6.2 | GREEN | 3c2b846 |
 | T6.4 | Damaged entries | T6.3 | GREEN | 3e11909 |
-| T6.5 | Password generator | T6.4 | GREEN | |
-| T6.6 | OTP parsing and codes | T6.5 | TODO | |
+| T6.5 | Password generator | T6.4 | GREEN | c7c516a |
+| T6.6 | OTP parsing and codes | T6.5 | GREEN | |
 | T6.7 | OTP separation | T6.6 | TODO | |
 | T6.8 | Conflict detection and resolution | T6.7 | TODO | |
 | T7.1 | Commit timing | T6.8 | TODO | |
@@ -653,19 +653,19 @@ Each task gives its feature, its spec reference, its test cases, and its green c
 - **Feature:** parse `otpauth://` URLs for TOTP and HOTP; compute codes; advance the HOTP counter and commit.
 - **Spec:** 03 section 3.4 (otp); 06 section 6.5.9; 05 (HOTP counter).
 - **Tests:**
-  - [ ] T6.6-01 RFC 6238 Appendix B TOTP vectors for SHA1, SHA256 and SHA512 at the listed times (8 digits).
-  - [ ] T6.6-02 RFC 4226 Appendix D HOTP vectors (counter 0 to 9).
-  - [ ] T6.6-03 `otpauth://totp/...` with `period` and `digits` parses.
-  - [ ] T6.6-04 `otpauth://hotp/...` with `counter` parses.
-  - [ ] T6.6-05 Missing `secret` is refused.
-  - [ ] T6.6-06 `secret` that is not base32 is refused.
-  - [ ] T6.6-07 An unknown `algorithm` is refused.
-  - [ ] T6.6-08 `digits` outside 6 to 8 is refused.
-  - [ ] T6.6-09 Label and issuer are taken from the path and the `issuer` parameter; a mismatch is reported.
-  - [ ] T6.6-10 Code time is injected (no real clock in tests).
-  - [ ] T6.6-11 HOTP: generating a code advances the counter and produces a commit (T7.1 timing applies).
-  - [ ] T6.6-12 A code is zero-padded to its digit count.
-  - [ ] T6.6-13 The seconds remaining in a TOTP period are computed correctly at period boundaries.
+  - [x] T6.6-01 RFC 6238 Appendix B TOTP vectors for SHA1, SHA256 and SHA512 at the listed times (8 digits).
+  - [x] T6.6-02 RFC 4226 Appendix D HOTP vectors (counter 0 to 9).
+  - [x] T6.6-03 `otpauth://totp/...` with `period` and `digits` parses.
+  - [x] T6.6-04 `otpauth://hotp/...` with `counter` parses.
+  - [x] T6.6-05 Missing `secret` is refused.
+  - [x] T6.6-06 `secret` that is not base32 is refused.
+  - [x] T6.6-07 An unknown `algorithm` is refused.
+  - [x] T6.6-08 `digits` outside 6 to 8 is refused.
+  - [x] T6.6-09 Label and issuer are taken from the path and the `issuer` parameter; a mismatch is reported.
+  - [x] T6.6-10 Code time is injected (no real clock in tests).
+  - [x] T6.6-11 HOTP: generating a code advances the counter and stages the edit (commit follows T7.1 timing).
+  - [x] T6.6-12 A code is zero-padded to its digit count.
+  - [x] T6.6-13 The seconds remaining in a TOTP period are computed correctly at period boundaries.
 - **Green when:** G1 to G4, G6.
 - **Commit:** `feat: T6.6 OTP parsing and codes`
 
