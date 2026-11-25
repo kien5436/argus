@@ -68,6 +68,11 @@ pub enum Error {
     Rejected,
     /// The checkout is shallow (T3.3-03). Shallow history is refused.
     Shallow,
+    /// The remote could not be reached (network failure, DNS, timeout).
+    /// Retryable per T3.4: the caller retries up to 3 times, then asks the
+    /// user (T7.4). Distinct from [`Error::Rejected`], which is an auth or
+    /// state refusal and is never retried as a network failure.
+    Unreachable,
     /// `init` found files but no `store.json` at the remote root (T3.3-04).
     RemoteHasFilesWithoutStore,
     Git(&'static str),
@@ -81,6 +86,7 @@ impl fmt::Display for Error {
             Error::NotARepo => write!(f, "not a git repository"),
             Error::Rejected => write!(f, "push rejected: remote has newer commits"),
             Error::Shallow => write!(f, "shallow clone is not allowed"),
+            Error::Unreachable => write!(f, "remote unreachable"),
             Error::RemoteHasFilesWithoutStore => {
                 write!(f, "remote has files but no store.json")
             }
@@ -383,6 +389,9 @@ impl Backend for SystemBackend {
         if stderr.contains("shallow") {
             return Err(Error::Shallow);
         }
+        if is_transport_failure(&stderr) {
+            return Err(Error::Unreachable);
+        }
         Err(Error::Git("fetch failed"))
     }
 
@@ -408,6 +417,9 @@ impl Backend for SystemBackend {
             || (stderr.contains("rejected") && !stderr.contains("shallow"))
         {
             return Err(Error::Rejected);
+        }
+        if is_transport_failure(&stderr) {
+            return Err(Error::Unreachable);
         }
         Err(Error::Git("push failed"))
     }
@@ -528,6 +540,33 @@ fn libgit2_error<T>(r: Result<T, git2::Error>) -> Result<T, Error> {
     r.map_err(|_| Error::Git("libgit2 failed"))
 }
 
+/// True when a (lowercased) transport error message describes the remote
+/// being unreachable rather than a refusal: DNS, connect, timeout, TLS and
+/// proxy failures. Used by both backends to report [`Error::Unreachable`]
+/// so sync can retry per T3.4 (T7.4); anything else stays a plain failure.
+fn is_transport_failure(lower: &str) -> bool {
+    const TOKENS: &[&str] = &[
+        "could not resolve",
+        "couldn't resolve",
+        "no such host",
+        "temporary failure",
+        "unable to connect",
+        "failed to connect",
+        "connection refused",
+        "connection timed out",
+        "timed out",
+        "network is unreachable",
+        "network unreachable",
+        "unreachable",
+        "remote end hung up",
+        "empty reply from server",
+        "ssl",
+        "handshake",
+        "proxy",
+    ];
+    TOKENS.iter().any(|t| lower.contains(t))
+}
+
 impl Backend for Libgit2Backend {
     fn init(&self, path: &Path) -> Result<(), Error> {
         libgit2_error(git2::Repository::init(path))?;
@@ -643,8 +682,15 @@ impl Backend for Libgit2Backend {
         let repo = libgit2_error(git2::Repository::open(path))?;
         let mut remote = libgit2_error(repo.find_remote(remote_name))?;
         let spec = format!("+refs/heads/*:refs/remotes/{remote_name}/*");
-        libgit2_error(remote.fetch(&[spec.as_str()], None, None))?;
-        Ok(())
+        match remote.fetch(&[spec.as_str()], None, None) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                if is_transport_failure(&e.message().to_lowercase()) {
+                    return Err(Error::Unreachable);
+                }
+                Err(Error::Git("libgit2 failed"))
+            }
+        }
     }
 
     fn push(&self, path: &Path, remote_name: &str) -> Result<(), Error> {
@@ -662,6 +708,9 @@ impl Backend for Libgit2Backend {
             Ok(()) => Ok(()),
             Err(e) => {
                 let msg = e.message().to_lowercase();
+                if is_transport_failure(&msg) {
+                    return Err(Error::Unreachable);
+                }
                 if msg.contains("non-fast-forward")
                     || msg.contains("rejected")
                     || msg.contains("fetch first")
@@ -751,7 +800,38 @@ impl Backend for Libgit2Backend {
 
 #[cfg(test)]
 mod tests {
+    use super::is_transport_failure;
     use super::Author;
+
+    #[test]
+    fn transport_classifier_marks_dns_connect_and_timeout_failures() {
+        for s in [
+            "ssh: could not resolve hostname invalid.invalid: nodename nor servname provided",
+            "unable to connect to host: no route to host",
+            "failed to connect to github.com port 443: timed out",
+            "connection refused by remote",
+            "connection timed out during fetch",
+            "network is unreachable",
+            "the remote end hung up unexpectedly",
+            "ssl certificate problem: unable to get local issuer certificate",
+        ] {
+            assert!(is_transport_failure(s), "must be unreachable: {s}");
+        }
+    }
+
+    #[test]
+    fn transport_classifier_passes_through_refusals() {
+        for s in [
+            "fetch failed",
+            "push failed",
+            "rejected: non-fast-forward",
+            "shallow clone is not allowed",
+            "nothing to commit",
+            "",
+        ] {
+            assert!(!is_transport_failure(s), "must not be unreachable: {s:?}");
+        }
+    }
 
     /// T3.1-07 without a test hook: the system backend builds its commit
     /// argv from a fixed template plus only the author name/email and the

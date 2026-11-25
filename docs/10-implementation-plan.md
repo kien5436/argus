@@ -70,7 +70,7 @@ Status values: TODO, IN PROGRESS, GREEN, BLOCKED. Fill in the commit hash when g
 | T7.1 | Commit timing | T6.8 | GREEN | |
 | T7.2 | Pull | T7.1 | GREEN | |
 | T7.3 | Push and retry | T7.2 | GREEN | |
-| T7.4 | Offline unlock | T7.3 | TODO | |
+| T7.4 | Offline unlock | T7.3 | GREEN | |
 | T7.5 | Revoke | T7.4 | TODO | |
 | T7.6 | Remote cleanup: GitHub | T7.5 | TODO | |
 | T7.7 | Remote cleanup: other hosts | T7.6 | TODO | |
@@ -743,10 +743,10 @@ Each task gives its feature, its spec reference, its test cases, and its green c
 - **Feature:** unlock and local reads work without a network; sync is offered later.
 - **Spec:** 02 unlock; 04 section 4.8 (unreachable).
 - **Tests:**
-  - [ ] T7.4-01 Unlock with the remote unreachable succeeds.
-  - [ ] T7.4-02 Reading, searching and generating work offline.
-  - [ ] T7.4-03 Pending local changes are kept while offline.
-  - [ ] T7.4-04 A push while offline returns `RemoteUnreachable` and retries per T3.4.
+  - [x] T7.4-01 Unlock with the remote unreachable succeeds.
+  - [x] T7.4-02 Reading, searching and generating work offline.
+  - [x] T7.4-03 Pending local changes are kept while offline.
+  - [x] T7.4-04 A push while offline returns `RemoteUnreachable` and retries per T3.4.
 - **Green when:** G1 to G3, G6.
 - **Commit:** `feat: T7.4 offline unlock`
 

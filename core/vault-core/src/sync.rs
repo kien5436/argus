@@ -41,12 +41,20 @@ pub enum Error {
     RetryExceeded {
         attempts: u32,
     },
+    /// The remote stayed unreachable after [`crate::net_retry::MAX_ATTEMPTS`]
+    /// tries (T3.4, T7.4). The caller must ask whether to retry later.
+    RemoteUnreachable {
+        attempts: u32,
+    },
 }
 
 impl Error {
     /// True when the caller should ask the user whether to retry later.
     pub fn should_ask(&self) -> bool {
-        matches!(self, Error::RetryExceeded { .. })
+        matches!(
+            self,
+            Error::RetryExceeded { .. } | Error::RemoteUnreachable { .. }
+        )
     }
 }
 
@@ -59,6 +67,9 @@ impl fmt::Display for Error {
             Error::Store(r) => write!(f, "store error: {r}"),
             Error::RetryExceeded { attempts } => {
                 write!(f, "push rejected after {attempts} attempts")
+            }
+            Error::RemoteUnreachable { attempts } => {
+                write!(f, "remote unreachable after {attempts} attempts")
             }
         }
     }
@@ -75,11 +86,55 @@ impl From<crate::git::Error> for Error {
             crate::git::Error::NotARepo => Error::Git("notARepo"),
             crate::git::Error::InvalidAuthor => Error::Git("author"),
             crate::git::Error::RemoteHasFilesWithoutStore => Error::VerificationFailed("noStore"),
+            // Unretried fallback (fetch/push go through the retry helpers,
+            // which report the true count): one attempt was made.
+            crate::git::Error::Unreachable => Error::RemoteUnreachable { attempts: 1 },
             crate::git::Error::Git(r) => Error::Git(r),
         }
     }
 }
 
+/// Fetch from `origin`, retrying an unreachable remote up to
+/// [`crate::net_retry::MAX_ATTEMPTS`] total tries (T3.4, T7.4), then
+/// returning [`Error::RemoteUnreachable`] (a decision request:
+/// [`Error::should_ask`] is true). `Rejected` and other failures are
+/// returned at once; the caller decides whether to merge and retry.
+fn fetch_once(backend: &dyn Backend, work_dir: &Path) -> Result<(), Error> {
+    let mut attempts = 0u32;
+    loop {
+        attempts += 1;
+        match backend.fetch(work_dir, "origin") {
+            Ok(()) => return Ok(()),
+            Err(crate::git::Error::Unreachable) => {
+                if attempts >= crate::net_retry::MAX_ATTEMPTS {
+                    return Err(Error::RemoteUnreachable { attempts });
+                }
+            }
+            Err(e) => return Err(Error::from(e)),
+        }
+    }
+}
+
+/// Push to `origin` once, retrying an unreachable remote up to
+/// [`crate::net_retry::MAX_ATTEMPTS`] total tries (T3.4, T7.4).
+/// [`crate::git::Error::Rejected`] is returned untouched: the caller
+/// merges and retries it as in T7.3.
+fn push_once(backend: &dyn Backend, work_dir: &Path) -> Result<(), Error> {
+    let mut attempts = 0u32;
+    loop {
+        attempts += 1;
+        match backend.push(work_dir, "origin") {
+            Ok(()) => return Ok(()),
+            Err(crate::git::Error::Unreachable) => {
+                if attempts >= crate::net_retry::MAX_ATTEMPTS {
+                    return Err(Error::RemoteUnreachable { attempts });
+                }
+            }
+            Err(e) => return Err(Error::from(e)),
+        }
+    }
+}
+///
 /// Commit pending working-tree changes as `update`.
 ///
 /// Returns the new commit id, or `None` when the tree was clean.
@@ -213,7 +268,7 @@ pub fn pull(
     let orig_head = history.first().map(|c| c.id.clone()).unwrap_or_default();
     // Local ids for change detection after the fetch.
     let _ = &before;
-    backend.fetch(work_dir, "origin")?;
+    fetch_once(backend, work_dir)?;
     let rev: &'static str = remote_rev(backend, work_dir);
     let remote_head = backend
         .file_at(work_dir, rev, "store.json")
@@ -467,15 +522,17 @@ pub fn push(
     }
     verify_checkout(work_dir, data_dir)?;
     for _attempt in 1..=3u32 {
-        match backend.push(work_dir, "origin") {
+        match push_once(backend, work_dir) {
             Ok(()) => return Ok(()),
-            Err(crate::git::Error::Rejected) => {
+            // Non-fast-forward: fetch, verify, combine, and retry (T7.3).
+            // `push_once` maps it through `From`, hence `Git("rejected")`.
+            Err(Error::Git("rejected")) => {
                 if _attempt >= 3 {
                     return Err(Error::RetryExceeded { attempts: 3 });
                 }
                 let history = backend.history(work_dir).map_err(Error::from)?;
                 let orig_head = history.first().map(|c| c.id.clone()).unwrap_or_default();
-                backend.fetch(work_dir, "origin").map_err(Error::from)?;
+                fetch_once(backend, work_dir)?;
                 let rev: &'static str = remote_rev(backend, work_dir);
                 if backend.fast_forward(work_dir, rev).is_err() {
                     let conflicted = backend
@@ -505,7 +562,9 @@ pub fn push(
                     return Err(e);
                 }
             }
-            Err(e) => return Err(Error::from(e)),
+            // `RemoteUnreachable` already retried 3 times inside
+            // `push_once` (T3.4): ask the user, do not merge-retry.
+            Err(e) => return Err(e),
         }
     }
     Err(Error::RetryExceeded { attempts: 3 })
