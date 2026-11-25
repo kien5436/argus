@@ -63,6 +63,13 @@ pub struct Entries<'a> {
     vault: &'a Vault<'a>,
 }
 
+/// One unreadable entry: file stem plus a static reason. Never a secret.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DamagedEntry {
+    pub id: String,
+    pub reason: &'static str,
+}
+
 impl<'a> Entries<'a> {
     pub(crate) fn new(vault: &'a Vault<'a>) -> Self {
         Self { vault }
@@ -97,6 +104,62 @@ impl<'a> Entries<'a> {
             }
         }
         index
+    }
+
+    /// Every entry that cannot be read (corrupt envelope, id mismatch, bad
+    /// signature, oversize), plus any `<name>.arg` whose name is not a valid
+    /// id. Entries whose signer is outside the verified list are a security
+    /// alert (`UnknownSigner`), never damaged (03 section 3.4). Sorted by id.
+    /// Never deletes anything.
+    pub fn damaged(&self) -> Vec<DamagedEntry> {
+        let (_, damaged) = self.load_all();
+        damaged
+    }
+
+    /// Load the whole store without stopping at damaged entries (04 §4.8):
+    /// readable entries plus the damaged list. Unknown-signer files are
+    /// refused on `get` and appear in neither list. Sorted by id. Never
+    /// deletes anything.
+    pub fn load_all(&self) -> (Vec<Entry>, Vec<DamagedEntry>) {
+        let mut good = Vec::new();
+        let mut bad = Vec::new();
+        let Ok(dir) = std::fs::read_dir(self.vault.work_dir()) else {
+            return (good, bad);
+        };
+        let mut names: Vec<String> = Vec::new();
+        for entry in dir.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if let Some(stem) = name.strip_suffix(".arg") {
+                names.push(stem.to_owned());
+            }
+        }
+        names.sort();
+        for stem in names {
+            if crate::encodings::validate_id(&stem).is_err() {
+                bad.push(DamagedEntry {
+                    id: stem,
+                    reason: "name",
+                });
+                continue;
+            }
+            match self.get(&stem) {
+                Ok(entry) => good.push(entry),
+                Err(Error::Damaged(r)) => bad.push(DamagedEntry {
+                    id: stem,
+                    reason: r,
+                }),
+                Err(Error::VerificationFailed(r)) => bad.push(DamagedEntry {
+                    id: stem,
+                    reason: r,
+                }),
+                Err(Error::TooLarge) => bad.push(DamagedEntry {
+                    id: stem,
+                    reason: "tooLarge",
+                }),
+                Err(Error::UnknownSigner) | Err(Error::NotFound) | Err(_) => {}
+            }
+        }
+        (good, bad)
     }
 
     /// Create an entry: assign a fresh random id, sign, encrypt to the

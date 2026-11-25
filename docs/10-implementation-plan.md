@@ -61,8 +61,8 @@ Status values: TODO, IN PROGRESS, GREEN, BLOCKED. Fill in the commit hash when g
 | T5.6 | concurrent device-list changes | T5.5 | GREEN | 12e5d9d |
 | T6.1 | Entry create, read, update, delete | T5.6 | GREEN | 4860c8e |
 | T6.2 | Index and search | T6.1 | GREEN | b09b8e8 |
-| T6.3 | Index maintenance and lock | T6.2 | GREEN | |
-| T6.4 | Damaged entries | T6.3 | TODO | |
+| T6.3 | Index maintenance and lock | T6.2 | GREEN | 3c2b846 |
+| T6.4 | Damaged entries | T6.3 | GREEN | |
 | T6.5 | Password generator | T6.4 | TODO | |
 | T6.6 | OTP parsing and codes | T6.5 | TODO | |
 | T6.7 | OTP separation | T6.6 | TODO | |
@@ -626,11 +626,11 @@ Each task gives its feature, its spec reference, its test cases, and its green c
 - **Feature:** entries that cannot be read, whose id does not match the file name, or whose signature is invalid are listed as damaged and never deleted automatically.
 - **Spec:** 04 section 4.8; 03 section 3.4 (entry signature).
 - **Tests:**
-  - [ ] T6.4-01 A file with a corrupt envelope (bad magic, version, or length) is listed as damaged.
-  - [ ] T6.4-02 An id that does not match the file name is damaged.
-  - [ ] T6.4-03 An entry whose signer is not in the current list is refused with a security alert and is not marked damaged (03 section 3.4).
-  - [ ] T6.4-04 Damaged entries are never deleted by any operation (test each operation).
-  - [ ] T6.4-05 A damaged entry does not stop the rest of the store from loading.
+  - [x] T6.4-01 A file with a corrupt envelope (bad magic, version, or length) is listed as damaged.
+  - [x] T6.4-02 An id that does not match the file name is damaged.
+  - [x] T6.4-03 An entry whose signer is not in the current list is refused with a security alert and is not marked damaged (03 section 3.4).
+  - [x] T6.4-04 Damaged entries are never deleted by any operation (test each operation).
+  - [x] T6.4-05 A damaged entry does not stop the rest of the store from loading.
 - **Green when:** G1 to G4, G6.
 - **Commit:** `feat: T6.4 damaged entries`
 
