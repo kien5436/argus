@@ -57,8 +57,8 @@ Status values: TODO, IN PROGRESS, GREEN, BLOCKED. Fill in the commit hash when g
 | T5.2 | join request | T5.1 | GREEN | dcb23f4 |
 | T5.3 | approve | T5.2 | GREEN | 2d7ddcf |
 | T5.4 | verify anchor | T5.3 | GREEN | 96bb149 |
-| T5.5 | reconcile | T5.4 | GREEN | |
-| T5.6 | concurrent device-list changes | T5.5 | TODO | |
+| T5.5 | reconcile | T5.4 | GREEN | 5ca151d |
+| T5.6 | concurrent device-list changes | T5.5 | GREEN | |
 | T6.1 | Entry create, read, update, delete | T5.6 | TODO | |
 | T6.2 | Index and search | T6.1 | TODO | |
 | T6.3 | Index maintenance and lock | T6.2 | TODO | |
@@ -567,10 +567,10 @@ Each task gives its feature, its spec reference, its test cases, and its green c
 - **Feature:** when the push of a list change is rejected, the change is re-applied on top of the latest verified list and signed again.
 - **Spec:** 04 section 4.7.
 - **Tests:**
-  - [ ] T5.6-01 Two approvals racing: the second is re-applied on top of the first, giving version n+2.
-  - [ ] T5.6-02 The re-applied list is signed by the approving device.
-  - [ ] T5.6-03 A re-apply that conflicts with a removal fails with a clear error.
-  - [ ] T5.6-04 No automatic merge of two different lists occurs.
+  - [x] T5.6-01 Two approvals racing: the second is re-applied on top of the first, giving version n+2.
+  - [x] T5.6-02 The re-applied list is signed by the approving device.
+  - [x] T5.6-03 A re-apply that conflicts with a removal fails with a clear error.
+  - [x] T5.6-04 No automatic merge of two different lists occurs.
 - **Green when:** G1 to G4, G6.
 - **Commit:** `feat: T5.6 concurrent device-list changes`
 

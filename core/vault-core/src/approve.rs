@@ -37,6 +37,7 @@ pub enum Error {
     VerificationFailed(&'static str),
     RemoteUnreachable { attempts: u32 },
     RemoteRejected,
+    Conflict(&'static str),
     DeviceKey(crate::device_key::Error),
     Trust(crate::trust::Error),
     Git(&'static str),
@@ -56,6 +57,7 @@ impl fmt::Display for Error {
                 write!(f, "remote unreachable after {attempts} attempts")
             }
             Error::RemoteRejected => write!(f, "remote rejected the request"),
+            Error::Conflict(r) => write!(f, "concurrent change conflicts: {r}"),
             Error::DeviceKey(_) => write!(f, "device key failed"),
             Error::Trust(_) => write!(f, "trust pin failed"),
             Error::Git(r) => write!(f, "git failed: {r}"),
@@ -339,23 +341,150 @@ pub fn approve(
             })
         }
         Err(Error::RemoteRejected) => {
-            // Rejected push: fetch (pull-equivalent over this Backend),
-            // re-verify the pin, and retry the push once. The commit is
-            // already in the working tree, so nothing is rebuilt.
+            // Rejected push: a concurrent list change landed first. Fetch,
+            // fast-forward to it, re-apply this approval on top of the
+            // latest verified list, and sign again (04 section 4.7). Lists
+            // are never merged.
             let _ = backend.fetch(work_dir, "origin");
+            let _ = backend
+                .fast_forward(work_dir, "refs/remotes/origin/master")
+                .or_else(|_| backend.fast_forward(work_dir, "FETCH_HEAD"));
+            let latest_bytes = std::fs::read_to_string(work_dir.join("devices.json"))
+                .map_err(|_| Error::Io("read devices"))?;
+            let latest = device_list::parse_device_list(&latest_bytes)
+                .map_err(|_| Error::VerificationFailed("schema"))?;
+            let latest_sig_bytes = std::fs::read_to_string(work_dir.join("devices.sig"))
+                .map_err(|_| Error::Io("read sig"))?;
+            let latest_sig = device_list::parse_device_sig(&latest_sig_bytes)
+                .map_err(|_| Error::VerificationFailed("sig"))?;
+            {
+                let signer = latest
+                    .devices
+                    .iter()
+                    .find(|d| d.id == latest_sig.signer)
+                    .ok_or(Error::VerificationFailed("signer"))?;
+                let raw =
+                    b64u_decode(&signer.sign).map_err(|_| Error::VerificationFailed("sign"))?;
+                let kb: [u8; 32] = raw
+                    .try_into()
+                    .map_err(|_| Error::VerificationFailed("sign"))?;
+                let vk = crate::signatures::VerifyingKey::from_bytes(&kb)
+                    .map_err(|_| Error::VerificationFailed("sign"))?;
+                latest
+                    .verify(&latest_sig, &vk)
+                    .map_err(|_| Error::VerificationFailed("badSignature"))?;
+            }
+            if latest.devices.iter().any(|d| d.id == pending_device_id) {
+                // Our own commit is already the latest (simulated rejection
+                // with no remote advance, T5.3-07): just push it.
+                if latest.version == new_version
+                    && latest.hash_hex().map_err(|_| Error::Invalid("list"))? == new_hash
+                {
+                    match backend.push(work_dir, "origin") {
+                        Ok(()) => {
+                            crate::trust::check_and_pin(
+                                data_dir,
+                                &new_list.store_id,
+                                new_version,
+                                &new_hash,
+                            )
+                            .map_err(Error::Trust)?;
+                            let anchor =
+                                crate::identity::anchor_display(new_version, new_bytes.as_bytes());
+                            return Ok(Outcome {
+                                version: new_version,
+                                hash: new_hash,
+                                anchor,
+                            });
+                        }
+                        Err(git::Error::Rejected) => return Err(Error::RemoteRejected),
+                        Err(_) => return Err(Error::RemoteUnreachable { attempts: 3 }),
+                    }
+                }
+                return Err(Error::AlreadyMember);
+            }
+            let pending_entry = DeviceEntry {
+                id: pending_device_id.to_owned(),
+                name: nm.to_owned(),
+                enc: enc_str.to_owned(),
+                sign: sign_str.to_owned(),
+                git_key: None,
+                added: now.to_owned(),
+                added_by: approver_id.clone(),
+            };
+            let redone = crate::concurrent::reapply_add(&latest, pending_entry, &approver_id, now)
+                .map_err(|e| match e {
+                    crate::concurrent::Error::AlreadyMember => Error::AlreadyMember,
+                    crate::concurrent::Error::Conflict(r) => Error::Conflict(r),
+                    crate::concurrent::Error::MergeRefused => Error::VerificationFailed("merge"),
+                    crate::concurrent::Error::Invalid(r) => Error::Invalid(r),
+                })?;
+            let redone_bytes = redone
+                .canonical_json()
+                .map_err(|_| Error::Invalid("list"))?;
+            let redone_hash = redone.hash_hex().map_err(|_| Error::Invalid("list"))?;
+            let redone_sig = redone
+                .sign(&approver_id, &signing)
+                .map_err(|_| Error::Invalid("sign"))?;
+            let redone_sig_bytes = redone_sig
+                .to_canonical_json()
+                .map_err(|_| Error::Invalid("sig"))?;
+            // Ensure the new recipient can decrypt every entry: append the
+            // sealed file key where missing (payload unchanged).
+            let mut arg_files: Vec<String> = Vec::new();
+            for e in std::fs::read_dir(work_dir)
+                .map_err(|_| Error::Io("read dir"))?
+                .flatten()
+            {
+                let n = e.file_name().to_string_lossy().into_owned();
+                if n.ends_with(".arg") {
+                    arg_files.push(n);
+                }
+            }
+            arg_files.sort();
+            for n in &arg_files {
+                let p = work_dir.join(n);
+                let bytes = std::fs::read(&p).map_err(|_| Error::Io("read entry"))?;
+                match crate::envelope::add_recipient(
+                    &bytes,
+                    &new_recipient,
+                    &enc_public,
+                    &enc_secret,
+                ) {
+                    Ok(nb) => {
+                        std::fs::write(&p, nb).map_err(|_| Error::Io("write entry"))?;
+                    }
+                    Err(crate::envelope::Error::DecryptFailed) => {
+                        // Entry written after the fetch that this device
+                        // cannot open: leave it for reconcile.
+                    }
+                    Err(_) => return Err(Error::Invalid("entry")),
+                }
+            }
+            std::fs::write(work_dir.join("devices.json"), redone_bytes.as_bytes())
+                .map_err(|_| Error::Io("write devices"))?;
+            std::fs::write(work_dir.join("devices.sig"), redone_sig_bytes.as_bytes())
+                .map_err(|_| Error::Io("write sig"))?;
+            let _ = std::fs::remove_file(&pend_path);
+            match backend.commit(work_dir, author, "update") {
+                Ok(_) => {}
+                Err(git::Error::EmptyCommit) => {}
+                Err(_) => return Err(Error::Git("commit failed")),
+            }
             match backend.push(work_dir, "origin") {
                 Ok(()) => {
                     crate::trust::check_and_pin(
                         data_dir,
-                        &new_list.store_id,
-                        new_version,
-                        &new_hash,
+                        &redone.store_id,
+                        redone.version,
+                        &redone_hash,
                     )
                     .map_err(Error::Trust)?;
-                    let anchor = crate::identity::anchor_display(new_version, new_bytes.as_bytes());
+                    let anchor =
+                        crate::identity::anchor_display(redone.version, redone_bytes.as_bytes());
                     Ok(Outcome {
-                        version: new_version,
-                        hash: new_hash,
+                        version: redone.version,
+                        hash: redone_hash,
                         anchor,
                     })
                 }
