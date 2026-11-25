@@ -66,7 +66,7 @@ Status values: TODO, IN PROGRESS, GREEN, BLOCKED. Fill in the commit hash when g
 | T6.5 | Password generator | T6.4 | GREEN | c7c516a |
 | T6.6 | OTP parsing and codes | T6.5 | GREEN | 8ff781b |
 | T6.7 | OTP separation | T6.6 | GREEN | 651db6b |
-| T6.8 | Conflict detection and resolution | T6.7 | GREEN | |
+| T6.8 | Conflict detection and resolution | T6.7 | GREEN | 7a30817 |
 | T7.1 | Commit timing | T6.8 | TODO | |
 | T7.2 | Pull | T7.1 | TODO | |
 | T7.3 | Push and retry | T7.2 | TODO | |
