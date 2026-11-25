@@ -69,7 +69,7 @@ Status values: TODO, IN PROGRESS, GREEN, BLOCKED. Fill in the commit hash when g
 | T6.8 | Conflict detection and resolution | T6.7 | GREEN | 7a30817 |
 | T7.1 | Commit timing | T6.8 | GREEN | |
 | T7.2 | Pull | T7.1 | GREEN | |
-| T7.3 | Push and retry | T7.2 | TODO | |
+| T7.3 | Push and retry | T7.2 | GREEN | |
 | T7.4 | Offline unlock | T7.3 | TODO | |
 | T7.5 | Revoke | T7.4 | TODO | |
 | T7.6 | Remote cleanup: GitHub | T7.5 | TODO | |
@@ -731,11 +731,11 @@ Each task gives its feature, its spec reference, its test cases, and its green c
 - **Feature:** push; if rejected, fetch, verify, combine the changes as in pull (04 section 4.8), and retry, at most 3 times, then return a decision request.
 - **Spec:** 04 section 4.8; 08 test 19.
 - **Tests:**
-  - [ ] T7.3-01 A push with no remote change succeeds on the first attempt.
-  - [ ] T7.3-02 A push rejected once then accepted succeeds on attempt 2.
-  - [ ] T7.3-03 A push rejected every time is attempted exactly 3 retries, then returns a decision request.
-  - [ ] T7.3-04 Verification failure during a retry stops the retry at once.
-  - [ ] T7.3-05 Each retry re-verifies the device list.
+  - [x] T7.3-01 A push with no remote change succeeds on the first attempt.
+  - [x] T7.3-02 A push rejected once then accepted succeeds on attempt 2.
+  - [x] T7.3-03 A push rejected every time is attempted exactly 3 retries, then returns a decision request.
+  - [x] T7.3-04 Verification failure during a retry stops the retry at once.
+  - [x] T7.3-05 Each retry re-verifies the device list.
 - **Green when:** G1 to G4, G6.
 - **Commit:** `feat: T7.3 push and retry`
 

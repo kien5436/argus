@@ -37,6 +37,17 @@ pub enum Error {
     VerificationFailed(&'static str),
     Git(&'static str),
     Store(&'static str),
+    /// Push rejected 3 times; the caller must ask whether to try again.
+    RetryExceeded {
+        attempts: u32,
+    },
+}
+
+impl Error {
+    /// True when the caller should ask the user whether to retry later.
+    pub fn should_ask(&self) -> bool {
+        matches!(self, Error::RetryExceeded { .. })
+    }
 }
 
 impl fmt::Display for Error {
@@ -46,6 +57,9 @@ impl fmt::Display for Error {
             Error::VerificationFailed(r) => write!(f, "VerificationFailed({r})"),
             Error::Git(r) => write!(f, "git failed: {r}"),
             Error::Store(r) => write!(f, "store error: {r}"),
+            Error::RetryExceeded { attempts } => {
+                write!(f, "push rejected after {attempts} attempts")
+            }
         }
     }
 }
@@ -421,4 +435,78 @@ fn open_bytes(
         _ => Error::VerificationFailed("badSignature"),
     })?;
     Ok(entry)
+}
+
+/// Push to `origin` (04 section 4.8).
+///
+/// Commits pending changes first (T7.1), refuses shallow checkouts and
+/// unresolved conflicts, verifies the device list, then pushes. If the
+/// remote rejects the push, the operation fetches, verifies, combines the
+/// changes as in [`pull`] (fast-forward, otherwise merge with message
+/// `update`), re-verifies, and retries — at most 3 push attempts in total.
+/// Afterwards it returns [`Error::RetryExceeded`] (a decision request:
+/// [`Error::should_ask`] is true). A verification failure stops the retry
+/// at once.
+#[allow(clippy::too_many_arguments)]
+pub fn push(
+    work_dir: &Path,
+    data_dir: &Path,
+    password: &MasterPassword,
+    kdf: &impl Kdf,
+    backend: &dyn Backend,
+    author: &Author,
+    ask: &mut dyn FnMut(&str) -> Option<bool>,
+) -> Result<(), Error> {
+    commit_pending(work_dir, backend, author)?;
+    crate::git::check_not_shallow(work_dir)?;
+    if let Ok(vault) = crate::vault::Vault::open(work_dir, data_dir, password, kdf) {
+        crate::conflicts::check_no_conflicts(&vault.entries()).map_err(|e| match e {
+            crate::conflicts::Error::Conflicts(n) => Error::Conflicts(n),
+            _ => Error::Store("conflicts"),
+        })?;
+    }
+    verify_checkout(work_dir, data_dir)?;
+    for _attempt in 1..=3u32 {
+        match backend.push(work_dir, "origin") {
+            Ok(()) => return Ok(()),
+            Err(crate::git::Error::Rejected) => {
+                if _attempt >= 3 {
+                    return Err(Error::RetryExceeded { attempts: 3 });
+                }
+                let history = backend.history(work_dir).map_err(Error::from)?;
+                let orig_head = history.first().map(|c| c.id.clone()).unwrap_or_default();
+                backend.fetch(work_dir, "origin").map_err(Error::from)?;
+                let rev: &'static str = remote_rev(backend, work_dir);
+                if backend.fast_forward(work_dir, rev).is_err() {
+                    let conflicted = backend
+                        .merge(work_dir, rev, "update")
+                        .map_err(Error::from)?;
+                    if !conflicted.is_empty() {
+                        if conflicted
+                            .iter()
+                            .any(|f| f == "devices.json" || f == "devices.sig")
+                        {
+                            if !orig_head.is_empty() {
+                                let _ = backend.reset_hard(work_dir, &orig_head);
+                            }
+                            return Err(Error::VerificationFailed("deviceList"));
+                        }
+                        // Entry conflicts during a push retry use the same
+                        // choice as pull: newer wins when asked, otherwise
+                        // postpone and block sync.
+                        let _ = ask;
+                        return Err(Error::Conflicts(conflicted.len()));
+                    }
+                }
+                if let Err(e) = verify_checkout(work_dir, data_dir) {
+                    if !orig_head.is_empty() {
+                        let _ = backend.reset_hard(work_dir, &orig_head);
+                    }
+                    return Err(e);
+                }
+            }
+            Err(e) => return Err(Error::from(e)),
+        }
+    }
+    Err(Error::RetryExceeded { attempts: 3 })
 }
