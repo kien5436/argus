@@ -64,8 +64,8 @@ Status values: TODO, IN PROGRESS, GREEN, BLOCKED. Fill in the commit hash when g
 | T6.3 | Index maintenance and lock | T6.2 | GREEN | 3c2b846 |
 | T6.4 | Damaged entries | T6.3 | GREEN | 3e11909 |
 | T6.5 | Password generator | T6.4 | GREEN | c7c516a |
-| T6.6 | OTP parsing and codes | T6.5 | GREEN | |
-| T6.7 | OTP separation | T6.6 | TODO | |
+| T6.6 | OTP parsing and codes | T6.5 | GREEN | 8ff781b |
+| T6.7 | OTP separation | T6.6 | GREEN | |
 | T6.8 | Conflict detection and resolution | T6.7 | TODO | |
 | T7.1 | Commit timing | T6.8 | TODO | |
 | T7.2 | Pull | T7.1 | TODO | |
@@ -673,11 +673,11 @@ Each task gives its feature, its spec reference, its test cases, and its green c
 - **Feature:** OTP entries are listed only by the MFA listing; they are excluded from the entry listing; edit refuses them.
 - **Spec:** 06 section 6.5.3; 07 section 2; 08 test 17.
 - **Tests:**
-  - [ ] T6.7-01 The entry listing excludes OTP entries.
-  - [ ] T6.7-02 The MFA listing includes only OTP entries.
-  - [ ] T6.7-03 Edit on an OTP entry is refused with `InvalidInput`.
-  - [ ] T6.7-04 The MFA listing does not include credentials or notes.
-  - [ ] T6.7-05 Both listings are sorted by name, ascending (06 section 6.5.3).
+  - [x] T6.7-01 The entry listing excludes OTP entries.
+  - [x] T6.7-02 The MFA listing includes only OTP entries.
+  - [x] T6.7-03 Edit on an OTP entry is refused with `InvalidInput`.
+  - [x] T6.7-04 The MFA listing does not include credentials or notes.
+  - [x] T6.7-05 Both listings are sorted by name, ascending (06 section 6.5.3).
 - **Green when:** G1 to G3, G6.
 - **Commit:** `feat: T6.7 OTP separation`
 

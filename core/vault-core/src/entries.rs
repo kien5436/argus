@@ -185,7 +185,8 @@ impl<'a> Entries<'a> {
     }
 
     /// Update `id`: load it, apply `mutate`, bump `rev`, re-sign and
-    /// re-encrypt with a fresh file key, and rewrite the file.
+    /// re-encrypt with a fresh file key, and rewrite the file. OTP entries
+    /// are refused (T6.7): change them with `mfa` flows, not `edit`.
     pub fn update(
         &self,
         id: &str,
@@ -193,10 +194,39 @@ impl<'a> Entries<'a> {
         mutate: impl FnOnce(&mut Entry),
     ) -> Result<Entry, Error> {
         let mut entry = self.get(id)?;
+        if entry.as_otp().is_ok() {
+            return Err(Error::Invalid("otp"));
+        }
         mutate(&mut entry);
         entry.prepare_edit(now);
         self.store(&mut entry)?;
         Ok(entry)
+    }
+
+    /// Entry listing (T6.7; 06 section 6.5.3): credentials and secret notes
+    /// only, never OTP. Sorted by name ascending, ignoring case.
+    pub fn list(&self) -> Result<Vec<crate::search::EntryHeader>, Error> {
+        let (good, _) = self.load_all();
+        let mut out: Vec<crate::search::EntryHeader> = good
+            .iter()
+            .map(crate::search::EntryHeader::from_entry)
+            .filter(|h| h.kind != crate::search::EntryKind::Otp)
+            .collect();
+        out.sort_by_key(|h| h.name.to_lowercase());
+        Ok(out)
+    }
+
+    /// MFA listing (T6.7; 06 section 6.5.9): OTP entries only.
+    /// Sorted by name ascending, ignoring case.
+    pub fn list_mfa(&self) -> Result<Vec<crate::search::EntryHeader>, Error> {
+        let (good, _) = self.load_all();
+        let mut out: Vec<crate::search::EntryHeader> = good
+            .iter()
+            .map(crate::search::EntryHeader::from_entry)
+            .filter(|h| h.kind == crate::search::EntryKind::Otp)
+            .collect();
+        out.sort_by_key(|h| h.name.to_lowercase());
+        Ok(out)
     }
 
     /// Delete `id`. The file is removed; old ciphertext stays in git
