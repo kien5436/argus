@@ -67,7 +67,7 @@ Status values: TODO, IN PROGRESS, GREEN, BLOCKED. Fill in the commit hash when g
 | T6.6 | OTP parsing and codes | T6.5 | GREEN | 8ff781b |
 | T6.7 | OTP separation | T6.6 | GREEN | 651db6b |
 | T6.8 | Conflict detection and resolution | T6.7 | GREEN | 7a30817 |
-| T7.1 | Commit timing | T6.8 | TODO | |
+| T7.1 | Commit timing | T6.8 | GREEN | |
 | T7.2 | Pull | T7.1 | TODO | |
 | T7.3 | Push and retry | T7.2 | TODO | |
 | T7.4 | Offline unlock | T7.3 | TODO | |
@@ -703,11 +703,11 @@ Each task gives its feature, its spec reference, its test cases, and its green c
 - **Feature:** changes are written to the working tree and committed only just before a push or a pull.
 - **Spec:** 04 section 4.8; 08 test 18.
 - **Tests:**
-  - [ ] T7.1-01 Add, edit and delete create no commit.
-  - [ ] T7.1-02 A push first commits pending changes as `update`, then pushes.
-  - [ ] T7.1-03 A pull with pending changes commits them first, then pulls.
-  - [ ] T7.1-04 Every commit made by these operations has the message `update`.
-  - [ ] T7.1-05 A process killed after writing and before commit leaves the working tree intact and the next operation commits it.
+  - [x] T7.1-01 Add, edit and delete create no commit.
+  - [x] T7.1-02 A push first commits pending changes as `update`, then pushes.
+  - [x] T7.1-03 A pull with pending changes commits them first, then pulls.
+  - [x] T7.1-04 Every commit made by these operations has the message `update`.
+  - [x] T7.1-05 A process killed after writing and before commit leaves the working tree intact and the next operation commits it.
 - **Green when:** G1 to G4, G6.
 - **Commit:** `feat: T7.1 commit timing`
 

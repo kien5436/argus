@@ -25,6 +25,7 @@ pub mod secure_storage;
 pub mod session;
 pub mod signatures;
 pub mod store;
+pub mod sync;
 pub mod trust;
 pub mod vault;
 pub mod verify;
