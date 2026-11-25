@@ -42,6 +42,22 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// Read counter for T6.3-02: counts `Entries::get` calls. Shipped as
+/// production API (a harmless diagnostic, like a metric): tests prove
+/// incremental refresh re-reads only changed files through this counter.
+/// No behaviour switch.
+static ENTRY_READ_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Number of `Entries::get` calls since the last reset.
+pub fn test_read_count() -> usize {
+    ENTRY_READ_COUNT.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Reset the T6.3-02 read counter.
+pub fn test_reset_read_count() {
+    ENTRY_READ_COUNT.store(0, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// Entry store bound to an unlocked vault.
 pub struct Entries<'a> {
     vault: &'a Vault<'a>,
@@ -50,6 +66,37 @@ pub struct Entries<'a> {
 impl<'a> Entries<'a> {
     pub(crate) fn new(vault: &'a Vault<'a>) -> Self {
         Self { vault }
+    }
+
+    /// Ids of all `<id>.arg` files in the checkout, sorted. Only names with
+    /// a valid 26-character id are returned.
+    pub fn ids(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let Ok(dir) = std::fs::read_dir(self.vault.work_dir()) else {
+            return out;
+        };
+        for entry in dir.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if let Some(stem) = name.strip_suffix(".arg") {
+                if crate::encodings::validate_id(stem).is_ok() {
+                    out.push(stem.to_owned());
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// Build the in-memory header index from every readable entry (T6.3).
+    /// Unreadable entries are skipped here; T6.4 lists them as damaged.
+    pub fn build_index(&self) -> crate::search::Index {
+        let mut index = crate::search::Index::empty();
+        for id in self.ids() {
+            if let Ok(entry) = self.get(&id) {
+                index.upsert(crate::search::EntryHeader::from_entry(&entry));
+            }
+        }
+        index
     }
 
     /// Create an entry: assign a fresh random id, sign, encrypt to the
@@ -68,6 +115,7 @@ impl<'a> Entries<'a> {
     /// Read and decrypt `id`, verifying its signature against the current
     /// verified list. The file name must equal the entry id (03 §3.4).
     pub fn get(&self, id: &str) -> Result<Entry, Error> {
+        ENTRY_READ_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let bytes = std::fs::read(self.vault.work_dir().join(format!("{id}.arg")))
             .map_err(|_| Error::NotFound)?;
         self.open(&bytes, Some(id))

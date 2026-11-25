@@ -65,6 +65,78 @@ impl EntryHeader {
     }
 }
 
+/// In-memory header index (T6.3). Holds no secrets: headers carry only
+/// names (host/username, note name, OTP label/issuer). The index lives only
+/// in memory; it is built on unlock, refreshed for changed files after a
+/// pull, and dropped on lock. It is never written to disk.
+#[derive(Debug, Clone, Default)]
+pub struct Index {
+    headers: Vec<EntryHeader>,
+}
+
+impl Index {
+    /// Empty index (e.g. a fresh session before unlock builds it).
+    pub fn empty() -> Self {
+        Self {
+            headers: Vec::new(),
+        }
+    }
+
+    /// Number of indexed entries.
+    pub fn len(&self) -> usize {
+        self.headers.len()
+    }
+
+    /// True when no entry is indexed.
+    pub fn is_empty(&self) -> bool {
+        self.headers.is_empty()
+    }
+
+    /// Borrow the indexed headers (for [`search`]).
+    pub fn headers(&self) -> &[EntryHeader] {
+        &self.headers
+    }
+
+    /// Find one indexed header by entry id.
+    pub fn find(&self, id: &str) -> Option<&EntryHeader> {
+        self.headers.iter().find(|h| h.id == id)
+    }
+
+    /// Insert or replace the header for its id.
+    pub fn upsert(&mut self, header: EntryHeader) {
+        if let Some(slot) = self.headers.iter_mut().find(|h| h.id == header.id) {
+            *slot = header;
+        } else {
+            self.headers.push(header);
+        }
+    }
+
+    /// Drop the header for `id`. No-op when absent.
+    pub fn remove(&mut self, id: &str) {
+        self.headers.retain(|h| h.id != id);
+    }
+
+    /// Apply a pull's file changes: re-read only `changed` ids and drop
+    /// `removed` ids. Unreadable entries (damaged; T6.4) are skipped, never
+    /// deleted, and never stop the refresh.
+    pub fn refresh(
+        &mut self,
+        entries: &crate::entries::Entries<'_>,
+        changed: &[String],
+        removed: &[String],
+    ) {
+        for id in changed {
+            match entries.get(id) {
+                Ok(entry) => self.upsert(EntryHeader::from_entry(&entry)),
+                Err(crate::entries::Error::NotFound) => self.remove(id),
+                Err(_) => {}
+            }
+        }
+        for id in removed {
+            self.remove(id);
+        }
+    }
+}
 /// Case-insensitive subsequence match: every character of `query` appears in
 /// `field` in order, not necessarily contiguously.
 pub fn is_subsequence(query: &str, field: &str) -> bool {

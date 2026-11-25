@@ -180,4 +180,10 @@ impl<'a> Vault<'a> {
     pub fn entries(&self) -> crate::entries::Entries<'_> {
         crate::entries::Entries::new(self)
     }
+
+    /// Build the in-memory header index from every entry (T6.3: unlock
+    /// builds the index). Holds no secrets and is never written to disk.
+    pub fn build_index(&self) -> crate::search::Index {
+        self.entries().build_index()
+    }
 }

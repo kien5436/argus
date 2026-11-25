@@ -60,8 +60,8 @@ Status values: TODO, IN PROGRESS, GREEN, BLOCKED. Fill in the commit hash when g
 | T5.5 | reconcile | T5.4 | GREEN | 5ca151d |
 | T5.6 | concurrent device-list changes | T5.5 | GREEN | 12e5d9d |
 | T6.1 | Entry create, read, update, delete | T5.6 | GREEN | 4860c8e |
-| T6.2 | Index and search | T6.1 | GREEN | |
-| T6.3 | Index maintenance and lock | T6.2 | TODO | |
+| T6.2 | Index and search | T6.1 | GREEN | b09b8e8 |
+| T6.3 | Index maintenance and lock | T6.2 | GREEN | |
 | T6.4 | Damaged entries | T6.3 | TODO | |
 | T6.5 | Password generator | T6.4 | TODO | |
 | T6.6 | OTP parsing and codes | T6.5 | TODO | |
@@ -614,11 +614,11 @@ Each task gives its feature, its spec reference, its test cases, and its green c
 - **Feature:** the index is built on unlock, updated for changed files after pull, and dropped on lock.
 - **Spec:** 02 unlock lifecycle; 04 section 4.8; 03 section 3.6 (memory only).
 - **Tests:**
-  - [ ] T6.3-01 Unlock builds the index from all entries.
-  - [ ] T6.3-02 After a pull, only changed and new files are re-read (counted with a test hook).
-  - [ ] T6.3-03 A deleted file is removed from the index.
-  - [ ] T6.3-04 Lock drops the index; no index data remains reachable.
-  - [ ] T6.3-05 The index is never written to disk (test scans the data folder after unlock and search).
+  - [x] T6.3-01 Unlock builds the index from all entries.
+  - [x] T6.3-02 After a pull, only changed and new files are re-read (counted with a test hook).
+  - [x] T6.3-03 A deleted file is removed from the index.
+  - [x] T6.3-04 Lock drops the index; no index data remains reachable.
+  - [x] T6.3-05 The index is never written to disk (test scans the data folder after unlock and search).
 - **Green when:** G1 to G4, G6.
 - **Commit:** `feat: T6.3 index maintenance and lock`
 

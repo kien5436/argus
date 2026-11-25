@@ -92,6 +92,7 @@ pub struct Session {
     last_interaction: Option<u64>,
     keys: Option<DeviceKeys>,
     index: Option<Zeroizing<Vec<u8>>>,
+    headers: Option<crate::search::Index>,
     clock: Arc<dyn Clock>,
 }
 
@@ -109,6 +110,7 @@ impl Session {
             last_interaction: None,
             keys: None,
             index: None,
+            headers: None,
             clock,
         })
     }
@@ -139,6 +141,23 @@ impl Session {
         self.index.is_some()
     }
 
+    /// Store the in-memory header index (T6.3). Headers hold no secrets;
+    /// the index lives only in memory and is dropped on lock/expiry.
+    /// Never written to disk.
+    pub fn set_headers(&mut self, index: crate::search::Index) {
+        self.headers = Some(index);
+    }
+
+    /// Borrow the header index, if present.
+    pub fn headers(&self) -> Option<&crate::search::Index> {
+        self.headers.as_ref()
+    }
+
+    /// True when a header index is held.
+    pub fn has_headers(&self) -> bool {
+        self.headers.is_some()
+    }
+
     fn anchor(&self) -> Option<u64> {
         match self.policy {
             Policy::FromUnlock => self.unlock_at,
@@ -162,6 +181,7 @@ impl Session {
         } else {
             self.keys = None;
             self.index = None;
+            self.headers = None;
             false
         }
     }
@@ -179,6 +199,7 @@ impl Session {
     pub fn lock(&mut self) {
         self.keys = None;
         self.index = None;
+        self.headers = None;
         self.unlock_at = None;
         self.last_interaction = None;
     }
