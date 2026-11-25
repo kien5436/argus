@@ -58,9 +58,9 @@ Status values: TODO, IN PROGRESS, GREEN, BLOCKED. Fill in the commit hash when g
 | T5.3 | approve | T5.2 | GREEN | 2d7ddcf |
 | T5.4 | verify anchor | T5.3 | GREEN | 96bb149 |
 | T5.5 | reconcile | T5.4 | GREEN | 5ca151d |
-| T5.6 | concurrent device-list changes | T5.5 | GREEN | |
-| T6.1 | Entry create, read, update, delete | T5.6 | GREEN | |
-| T6.2 | Index and search | T6.1 | TODO | |
+| T5.6 | concurrent device-list changes | T5.5 | GREEN | 12e5d9d |
+| T6.1 | Entry create, read, update, delete | T5.6 | GREEN | 4860c8e |
+| T6.2 | Index and search | T6.1 | GREEN | |
 | T6.3 | Index maintenance and lock | T6.2 | TODO | |
 | T6.4 | Damaged entries | T6.3 | TODO | |
 | T6.5 | Password generator | T6.4 | TODO | |
@@ -580,14 +580,14 @@ Each task gives its feature, its spec reference, its test cases, and its green c
 - **Feature:** store operations on entries: create with a random id, read with decryption on demand, update with `rev` plus one, delete with `git rm`.
 - **Spec:** 03 section 3.4; 01 core API (`get`, `put`, `delete`).
 - **Tests:**
-  - [ ] T6.1-01 Create writes `<id>.arg` with the expected envelope and no metadata in the file name.
-  - [ ] T6.1-02 Read returns the same plaintext that was written.
-  - [ ] T6.1-03 Update increments `rev` by one and changes `updated`.
-  - [ ] T6.1-04 Delete removes the file; the old ciphertext remains in history.
-  - [ ] T6.1-05 Reading an id that does not exist returns `NotFound`.
-  - [ ] T6.1-06 A file whose name does not match its `id` marks the entry damaged (T6.4).
-  - [ ] T6.1-07 Writing an entry over 1 MiB is refused.
-  - [ ] T6.1-08 Writes do not commit (T7.1 owns commit timing).
+  - [x] T6.1-01 Create writes `<id>.arg` with the expected envelope and no metadata in the file name.
+  - [x] T6.1-02 Read returns the same plaintext that was written.
+  - [x] T6.1-03 Update increments `rev` by one and changes `updated`.
+  - [x] T6.1-04 Delete removes the file; the old ciphertext remains in history.
+  - [x] T6.1-05 Reading an id that does not exist returns `NotFound`.
+  - [x] T6.1-06 A file whose name does not match its `id` marks the entry damaged (T6.4).
+  - [x] T6.1-07 Writing an entry over 1 MiB is refused.
+  - [x] T6.1-08 Writes do not commit (T7.1 owns commit timing).
 - **Green when:** G1 to G4, G6.
 - **Commit:** `feat: T6.1 entry create, read, update, delete`
 
@@ -595,18 +595,18 @@ Each task gives its feature, its spec reference, its test cases, and its green c
 - **Feature:** an in-memory index of headers (name fields only), fuzzy search with the ranking rules in the CLI reference.
 - **Spec:** 03 section 3.4 (searchable fields, URL matching); 06 section 6.3; 08 tests 10 and 21.
 - **Tests:**
-  - [ ] T6.2-01 Searchable fields are URL host and username (credential), name (note), label and issuer (OTP). Passwords and note content are never indexed.
-  - [ ] T6.2-02 Matching ignores case.
-  - [ ] T6.2-03 URL matching lowercases the host, drops scheme, `www.` and path.
-  - [ ] T6.2-04 An exact match on a whole field ranks above fuzzy matches.
-  - [ ] T6.2-05 A single fuzzy match is auto-selected.
-  - [ ] T6.2-06 Several fuzzy matches return a list, not a selection.
-  - [ ] T6.2-07 A keyword matching only a password returns nothing.
-  - [ ] T6.2-08 A keyword matching only note content returns nothing.
-  - [ ] T6.2-09 A keyword matching an OTP issuer returns the OTP.
-  - [ ] T6.2-10 Empty keyword returns all headers sorted by name, ascending (06 section 6.5.3).
-  - [ ] T6.2-11 Search over 1,000 entries completes in under 50 ms on the reference runner (performance test, see T10.3).
-  - [ ] T6.2-12 Reserved words are rejected as names, with the list in 06 section 6.3.
+  - [x] T6.2-01 Searchable fields are URL host and username (credential), name (note), label and issuer (OTP). Passwords and note content are never indexed.
+  - [x] T6.2-02 Matching ignores case.
+  - [x] T6.2-03 URL matching lowercases the host, drops scheme, `www.` and path.
+  - [x] T6.2-04 An exact match on a whole field ranks above fuzzy matches.
+  - [x] T6.2-05 A single fuzzy match is auto-selected.
+  - [x] T6.2-06 Several fuzzy matches return a list, not a selection.
+  - [x] T6.2-07 A keyword matching only a password returns nothing.
+  - [x] T6.2-08 A keyword matching only note content returns nothing.
+  - [x] T6.2-09 A keyword matching an OTP issuer returns the OTP.
+  - [x] T6.2-10 Empty keyword returns all headers sorted by name, ascending (06 section 6.5.3).
+  - [x] T6.2-11 Search over 1,000 entries completes in under 50 ms on the reference runner (performance test, see T10.3).
+  - [x] T6.2-12 Reserved words are rejected as names, with the list in 06 section 6.3.
 - **Green when:** G1 to G3, G6.
 - **Commit:** `feat: T6.2 index and search`
 
