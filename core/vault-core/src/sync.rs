@@ -34,6 +34,9 @@ pub struct PullReport {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     Conflicts(usize),
+    /// This device was removed from the device list: stop syncing and offer
+    /// only Delete local data (04 sections 4.5, 4.8).
+    Revoked,
     VerificationFailed(&'static str),
     Git(&'static str),
     Store(&'static str),
@@ -62,6 +65,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Conflicts(n) => write!(f, "unresolved conflicts: {n}"),
+            Error::Revoked => write!(f, "device was revoked"),
             Error::VerificationFailed(r) => write!(f, "VerificationFailed({r})"),
             Error::Git(r) => write!(f, "git failed: {r}"),
             Error::Store(r) => write!(f, "store error: {r}"),
@@ -189,16 +193,78 @@ fn diff_counts(before: &HashMap<String, Vec<u8>>, after: &HashMap<String, Vec<u8
     report
 }
 
-fn verify_checkout(work_dir: &Path, data_dir: &Path) -> Result<(), Error> {
+fn verify_checkout(
+    work_dir: &Path,
+    data_dir: &Path,
+    password: &MasterPassword,
+    kdf: &impl Kdf,
+    backend: &dyn Backend,
+) -> Result<(), Error> {
     let store = crate::store::open(work_dir).map_err(|_| Error::Store("store"))?;
-    let list_bytes = std::fs::read_to_string(work_dir.join("devices.json"))
+    // Pin pre-check on the checkout's newest list (03 section 3.5 rule 6):
+    // a lower version is a rollback, the same version with a different
+    // hash is a fork. This runs before chain verification so a tampered
+    // same-version list reports `fork`, not a chain-order error.
+    let checkout_bytes = std::fs::read_to_string(work_dir.join("devices.json"))
         .map_err(|_| Error::Store("devices"))?;
-    let sig_bytes =
-        std::fs::read_to_string(work_dir.join("devices.sig")).map_err(|_| Error::Store("sig"))?;
-    let chain = [crate::device_list::ChainEntry {
-        list_bytes,
-        sig_bytes,
-    }];
+    let checkout_list =
+        crate::device_list::parse_device_list(&checkout_bytes).map_err(|e| match e {
+            crate::device_list::Error::Invalid("v") => Error::VerificationFailed("unsupported"),
+            crate::device_list::Error::Invalid(r) => Error::VerificationFailed(r),
+            crate::device_list::Error::BadSignature => Error::VerificationFailed("badSignature"),
+        })?;
+    if checkout_list.store_id != store.store_id {
+        return Err(Error::VerificationFailed("storeId"));
+    }
+    let checkout_hash = checkout_list
+        .hash_hex()
+        .map_err(|_| Error::VerificationFailed("hash"))?;
+    if let Some(pin) =
+        crate::trust::load(data_dir).map_err(|_| Error::VerificationFailed("trust"))?
+    {
+        if pin.store_id != store.store_id {
+            return Err(Error::VerificationFailed("storeId"));
+        }
+        if checkout_list.version < pin.version {
+            return Err(Error::VerificationFailed("rollback"));
+        }
+        if checkout_list.version == pin.version && checkout_hash != pin.hash {
+            return Err(Error::VerificationFailed("fork"));
+        }
+    }
+    // Verify the full device-list history from git (03 section 3.5), newest
+    // first skipping commits that did not change the list, exactly as the
+    // join-verify path does. A single-file check would reject every store
+    // past version 1.
+    let history = backend.history(work_dir).map_err(Error::from)?;
+    let mut pairs: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    for c in &history {
+        let list = match backend.file_at(work_dir, &c.id, "devices.json") {
+            Ok(b) => b,
+            Err(_) => break,
+        };
+        let sig = match backend.file_at(work_dir, &c.id, "devices.sig") {
+            Ok(b) => b,
+            Err(_) => break,
+        };
+        if pairs.last().is_some_and(|(prev, _)| *prev == list) {
+            continue;
+        }
+        pairs.push((list, sig));
+    }
+    if pairs.is_empty() {
+        return Err(Error::Store("devices"));
+    }
+    pairs.reverse();
+    let mut chain = Vec::with_capacity(pairs.len());
+    for (list, sig) in &pairs {
+        let list_bytes = String::from_utf8(list.clone()).map_err(|_| Error::Store("devices"))?;
+        let sig_bytes = String::from_utf8(sig.clone()).map_err(|_| Error::Store("sig"))?;
+        chain.push(crate::device_list::ChainEntry {
+            list_bytes,
+            sig_bytes,
+        });
+    }
     let list = crate::recipients::VerifiedList::verify(&chain, &store.store_id, false).map_err(
         |e| match e {
             crate::recipients::Error::VerificationFailed(r) => Error::VerificationFailed(r),
@@ -209,15 +275,14 @@ fn verify_checkout(work_dir: &Path, data_dir: &Path) -> Result<(), Error> {
     if list.device_list().store_id != store.store_id {
         return Err(Error::VerificationFailed("storeId"));
     }
-    crate::trust::check_and_pin(data_dir, &store.store_id, list.version(), list.hash()).map_err(
-        |e| match e {
-            crate::trust::Error::Rollback => Error::VerificationFailed("rollback"),
-            crate::trust::Error::Fork => Error::VerificationFailed("fork"),
-            crate::trust::Error::StoreMismatch => Error::VerificationFailed("storeId"),
-            crate::trust::Error::Corrupt => Error::VerificationFailed("trust"),
-            _ => Error::VerificationFailed("trust"),
-        },
-    )?;
+    crate::trust::check_and_pin(data_dir, &store.store_id, list.version(), list.hash())
+        .map_err(|_| Error::VerificationFailed("trust"))?;
+    // A device missing from the newest verified list was revoked: stop
+    // syncing (04 sections 4.5, 4.8). The pin above already records the
+    // verified version; nothing from the pull is used beyond that.
+    if crate::revoke::is_revoked(work_dir, data_dir, password, kdf) {
+        return Err(Error::Revoked);
+    }
     Ok(())
 }
 
@@ -257,7 +322,9 @@ pub fn pull(
     commit_pending(work_dir, backend, author)?;
     crate::git::check_not_shallow(work_dir)?;
     // Sync is blocked while any conflict copy exists (04 section 4.9).
-    if let Ok(vault) = crate::vault::Vault::open(work_dir, data_dir, password, kdf) {
+    if let Ok(vault) =
+        crate::vault::Vault::open_with_backend(work_dir, data_dir, password, kdf, backend)
+    {
         crate::conflicts::check_no_conflicts(&vault.entries()).map_err(|e| match e {
             crate::conflicts::Error::Conflicts(n) => Error::Conflicts(n),
             _ => Error::Store("conflicts"),
@@ -283,13 +350,13 @@ pub fn pull(
             );
         }
     }
-    if let Err(e) = verify_checkout(work_dir, data_dir) {
+    if let Err(e) = verify_checkout(work_dir, data_dir, password, kdf, backend) {
         if !orig_head.is_empty() {
             let _ = backend.reset_hard(work_dir, &orig_head);
         }
         return Err(e);
     }
-    verify_changed_entries(work_dir, data_dir, password, kdf, &before)?;
+    verify_changed_entries(work_dir, data_dir, password, kdf, backend, &before)?;
     let after = arg_snapshot(work_dir);
     // A merge with local + remote changes commits `update` (04 section 4.8).
     Ok(diff_counts(&before, &after))
@@ -302,11 +369,12 @@ fn verify_changed_entries(
     data_dir: &Path,
     password: &MasterPassword,
     kdf: &impl Kdf,
+    backend: &dyn Backend,
     before: &HashMap<String, Vec<u8>>,
 ) -> Result<(), Error> {
     let after = arg_snapshot(work_dir);
-    let vault =
-        crate::vault::Vault::open(work_dir, data_dir, password, kdf).map_err(|e| match e {
+    let vault = crate::vault::Vault::open_with_backend(work_dir, data_dir, password, kdf, backend)
+        .map_err(|e| match e {
             crate::vault::Error::VerificationFailed(r) => Error::VerificationFailed(r),
             _ => Error::Store("vault"),
         })?;
@@ -365,8 +433,8 @@ fn finish_conflicted(
     let rev: &'static str = remote_rev(backend, work_dir);
     let remote_id = resolve_rev(backend, work_dir, rev).unwrap_or_default();
     let local_id = orig_head.to_string();
-    let vault =
-        crate::vault::Vault::open(work_dir, data_dir, password, kdf).map_err(|e| match e {
+    let vault = crate::vault::Vault::open_with_backend(work_dir, data_dir, password, kdf, backend)
+        .map_err(|e| match e {
             crate::vault::Error::VerificationFailed(r) => Error::VerificationFailed(r),
             _ => Error::Store("vault"),
         })?;
@@ -424,8 +492,8 @@ fn finish_conflicted(
             }
         }
     }
-    verify_checkout(work_dir, data_dir)?;
-    verify_changed_entries(work_dir, data_dir, password, kdf, before)?;
+    verify_checkout(work_dir, data_dir, password, kdf, backend)?;
+    verify_changed_entries(work_dir, data_dir, password, kdf, backend, before)?;
     let after = arg_snapshot(work_dir);
     let postponed = crate::conflicts::conflict_count(&entries);
     if postponed > 0 {
@@ -514,13 +582,15 @@ pub fn push(
 ) -> Result<(), Error> {
     commit_pending(work_dir, backend, author)?;
     crate::git::check_not_shallow(work_dir)?;
-    if let Ok(vault) = crate::vault::Vault::open(work_dir, data_dir, password, kdf) {
+    if let Ok(vault) =
+        crate::vault::Vault::open_with_backend(work_dir, data_dir, password, kdf, backend)
+    {
         crate::conflicts::check_no_conflicts(&vault.entries()).map_err(|e| match e {
             crate::conflicts::Error::Conflicts(n) => Error::Conflicts(n),
             _ => Error::Store("conflicts"),
         })?;
     }
-    verify_checkout(work_dir, data_dir)?;
+    verify_checkout(work_dir, data_dir, password, kdf, backend)?;
     for _attempt in 1..=3u32 {
         match push_once(backend, work_dir) {
             Ok(()) => return Ok(()),
@@ -555,7 +625,7 @@ pub fn push(
                         return Err(Error::Conflicts(conflicted.len()));
                     }
                 }
-                if let Err(e) = verify_checkout(work_dir, data_dir) {
+                if let Err(e) = verify_checkout(work_dir, data_dir, password, kdf, backend) {
                     if !orig_head.is_empty() {
                         let _ = backend.reset_hard(work_dir, &orig_head);
                     }

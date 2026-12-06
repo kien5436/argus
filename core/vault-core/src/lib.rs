@@ -19,6 +19,7 @@ pub mod otp;
 pub mod recipients;
 pub mod reconcile;
 pub mod remote;
+pub mod revoke;
 pub mod search;
 pub mod secrets;
 pub mod secure_storage;

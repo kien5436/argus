@@ -91,6 +91,7 @@ fn bare(p: &std::path::Path) {
 const NOW: &str = "2026-11-19T09:00:00Z";
 
 struct Seed {
+    remote: PathBuf,
     work: PathBuf,
     data: PathBuf,
     store_id: String,
@@ -126,6 +127,7 @@ fn seed_first(s: &str) -> Seed {
         _ => panic!("created"),
     };
     Seed {
+        remote,
         work,
         data,
         store_id,
@@ -163,4 +165,77 @@ fn vault_open_with_tampered_list_fails() {
         err,
         vault_core::vault::Error::VerificationFailed(_)
     ));
+}
+
+#[test]
+fn vault_open_with_backend_opens_version_two_store() {
+    use vault_core::git::Backend;
+    let seed = seed_first("vbackend");
+    let backend = Libgit2Backend;
+    // Second device joins and is approved: device list becomes version 2.
+    let join_work = tmp("vbackend-joinwork");
+    backend.clone_repo(&seed.remote, &join_work).unwrap();
+    let join_data = tmp("vbackend-joindata");
+    let mut rng = FixedRng(0x5b00);
+    let out = vault_core::join::join(
+        &join_work,
+        &join_data,
+        "iphone",
+        &pw(),
+        &mut rng,
+        &FastKdf,
+        &backend,
+        &author(),
+        NOW,
+        &mut |_| {},
+    )
+    .unwrap();
+    let device_id = match out {
+        vault_core::join::Outcome::Requested { device_id, .. } => device_id,
+    };
+    let st = std::process::Command::new("git")
+        .args([
+            "-C",
+            seed.work.to_str().unwrap(),
+            "pull",
+            "--ff-only",
+            "origin",
+            "master",
+        ])
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let pend = vault_core::approve::list_pending(&seed.work, &seed.store_id).unwrap();
+    let fp = pend
+        .iter()
+        .find(|p| p.device_id == device_id)
+        .unwrap()
+        .fingerprint
+        .clone();
+    vault_core::approve::approve(
+        &seed.work,
+        &seed.data,
+        &pw(),
+        &FastKdf,
+        &backend,
+        &author(),
+        &device_id,
+        &fp,
+        NOW,
+        &mut |_| {},
+    )
+    .unwrap();
+    let raw = fs::read_to_string(seed.work.join("devices.json")).unwrap();
+    let list = vault_core::device_list::parse_device_list(&raw).unwrap();
+    assert_eq!(list.version, 2);
+    let vault = vault_core::vault::Vault::open_with_backend(
+        &seed.work,
+        &seed.data,
+        &pw(),
+        &FastKdf,
+        &backend,
+    )
+    .unwrap();
+    assert_eq!(vault.list().version(), 2);
+    assert_eq!(vault.list().recipient_keys().len(), 2);
 }

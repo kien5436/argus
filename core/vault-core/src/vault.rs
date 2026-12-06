@@ -3,8 +3,9 @@
 //! A [`Vault`] can only be built by verifying the checkout's `devices.json`
 //! history against the trust pin, so entries created through it are always
 //! encrypted to a verified recipient set (spec 02 invariants, 03 section
-//! 3.5 rule 7). Migration of the Phase 4/5 flows onto this type is deferred
-//! to Phase 10; they keep their own loading until then.
+//! 3.5 rule 7). [`Vault::open_with_backend`] verifies the full history
+//! through the git backend; [`Vault::open`] and [`Vault::from_keys`] are
+//! retained for v1 callers and verify only the checkout's single file.
 
 use crate::device_key::{DeviceKeys, Kdf};
 use crate::device_list::ChainEntry;
@@ -21,6 +22,7 @@ pub enum Error {
     VerificationFailed(&'static str),
     DeviceKey(crate::device_key::Error),
     Trust(crate::trust::Error),
+    Git(&'static str),
     Io(&'static str),
 }
 
@@ -31,6 +33,7 @@ impl fmt::Display for Error {
             Error::VerificationFailed(r) => write!(f, "VerificationFailed({r}"),
             Error::DeviceKey(_) => write!(f, "device key failed"),
             Error::Trust(_) => write!(f, "trust pin failed"),
+            Error::Git(r) => write!(f, "git failed: {r}"),
             Error::Io(r) => write!(f, "vault io error: {r}"),
         }
     }
@@ -70,6 +73,100 @@ impl<'a> Vault<'a> {
     /// Open `device.key` with `password` and verify the checkout's device
     /// list against the trust pin. `kdf` is a genuine dependency:
     /// production passes `RealKdf`, tests pass `FastKdf`.
+    ///
+    /// Verifies the full `devices.json` history through `backend`, so
+    /// stores at list version 2 and above open. New code should prefer
+    /// [`Vault::open_with_backend`]; this wrapper exists for callers that
+    /// do not have a backend handle yet.
+    pub fn open_with_backend(
+        work_dir: &'a Path,
+        data_dir: &'a Path,
+        password: &MasterPassword,
+        kdf: &impl Kdf,
+        backend: &dyn crate::git::Backend,
+    ) -> Result<Self, Error> {
+        let raw =
+            std::fs::read(data_dir.join("device.key")).map_err(|_| Error::Io("read device.key"))?;
+        let keys = crate::device_key::open(&raw, password, kdf)?;
+        Self::from_keys_with_backend(work_dir, data_dir, keys, backend)
+    }
+
+    /// Build from already-unlocked keys (the session/agent path): the list
+    /// is still verified, never trusted blindly.
+    ///
+    /// Verifies the full history through `backend`. New code should prefer
+    /// this over [`Vault::from_keys`].
+    pub fn from_keys_with_backend(
+        work_dir: &'a Path,
+        data_dir: &'a Path,
+        keys: DeviceKeys,
+        backend: &dyn crate::git::Backend,
+    ) -> Result<Self, Error> {
+        let store = crate::store::open(work_dir).map_err(|_| Error::Invalid("store"))?;
+        let pin = crate::trust::load(data_dir)?.ok_or(Error::VerificationFailed("noPin"))?;
+        if pin.store_id != store.store_id {
+            return Err(Error::VerificationFailed("storeId"));
+        }
+        let history = backend
+            .history(work_dir)
+            .map_err(|_| Error::Git("history failed"))?;
+        let mut pairs: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        for c in &history {
+            let list = match backend.file_at(work_dir, &c.id, "devices.json") {
+                Ok(b) => b,
+                Err(_) => break,
+            };
+            let sig = match backend.file_at(work_dir, &c.id, "devices.sig") {
+                Ok(b) => b,
+                Err(_) => break,
+            };
+            if pairs.last().is_some_and(|(prev, _)| *prev == list) {
+                continue;
+            }
+            pairs.push((list, sig));
+        }
+        if pairs.is_empty() {
+            return Err(Error::Io("read devices"));
+        }
+        pairs.reverse();
+        let mut chain = Vec::with_capacity(pairs.len());
+        for (list, sig) in &pairs {
+            let list_bytes =
+                String::from_utf8(list.clone()).map_err(|_| Error::VerificationFailed("schema"))?;
+            let sig_bytes =
+                String::from_utf8(sig.clone()).map_err(|_| Error::VerificationFailed("sig"))?;
+            chain.push(ChainEntry {
+                list_bytes,
+                sig_bytes,
+            });
+        }
+        let list = VerifiedList::verify(&chain, &pin.store_id, false).map_err(|e| match e {
+            crate::recipients::Error::VerificationFailed(r) => Error::VerificationFailed(r),
+            crate::recipients::Error::Encrypt(r) => Error::Invalid(r),
+            crate::recipients::Error::UnknownSigner => Error::VerificationFailed("signer"),
+        })?;
+        if !list
+            .device_list()
+            .devices
+            .iter()
+            .any(|d| d.id == keys.device_id)
+        {
+            return Err(Error::VerificationFailed("signer"));
+        }
+        Ok(Self {
+            work_dir,
+            data_dir,
+            keys,
+            list,
+        })
+    }
+
+    /// Open `device.key` with `password` and verify the checkout's device
+    /// list against the trust pin. `kdf` is a genuine dependency:
+    /// production passes `RealKdf`, tests pass `FastKdf`.
+    ///
+    /// Deprecated: verifies only a single-file chain and cannot open
+    /// stores past device-list version 1; prefer `open_with_backend`.
     pub fn open(
         work_dir: &'a Path,
         data_dir: &'a Path,
@@ -84,6 +181,9 @@ impl<'a> Vault<'a> {
 
     /// Build from already-unlocked keys (the session/agent path): the list
     /// is still verified, never trusted blindly.
+    ///
+    /// Deprecated: verifies only a single-file chain and cannot open
+    /// stores past device-list version 1; prefer `from_keys_with_backend`.
     pub fn from_keys(
         work_dir: &'a Path,
         data_dir: &'a Path,

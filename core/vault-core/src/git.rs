@@ -292,7 +292,14 @@ impl Backend for SystemBackend {
     }
 
     fn history(&self, path: &Path) -> Result<Vec<CommitInfo>, Error> {
-        let out = run_git(path, &["log", "--format=%H%x1f%T%x1f%aN%x1f%aE%x1f%s%x1e"])?;
+        let out = run_git(
+            path,
+            &[
+                "log",
+                "--topo-order",
+                "--format=%H%x1f%T%x1f%aN%x1f%aE%x1f%s%x1e",
+            ],
+        )?;
         let mut commits = Vec::new();
         for record in out.split('\x1e') {
             let record = record.trim();
@@ -613,7 +620,11 @@ impl Backend for Libgit2Backend {
         let mut walk = libgit2_error(repo.revwalk())?;
         let target = head.target().ok_or(Error::Git("no head"))?;
         libgit2_error(walk.push(target))?;
-        walk.set_sorting(git2::Sort::TIME)
+        // Topological first: commits sharing a timestamp (common in tests
+        // and in fast approve/revoke flows) must still list children before
+        // parents, or device-list chain verification sees versions out of
+        // order. TIME breaks the remaining ties newest-first.
+        walk.set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::TIME)
             .map_err(|_| Error::Git("walk failed"))?;
         let mut commits = Vec::new();
         for oid in walk {
