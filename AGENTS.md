@@ -47,7 +47,7 @@ Status: design complete for v1, no code yet. Spec version 0.2, 22 November 2026.
 
 - **store**: the git repository plus its `.argus/` metadata folder.
 - **entry**: one encrypted file holding one credential, one note, or one OTP.
-- **credential**: an entry type with URL, username, password and note.
+- **credential**: an entry type with a free-text name or a URL, plus username, password and note. The name need not look like a web address; the URL is optional.
 - **note**: an entry type with a name and content, shown in the UI as "secret note". The word also names a credential field; check the context.
 - **otp**: an entry type holding a TOTP or HOTP secret. Managed only by `argus mfa` commands and the MFA screen.
 - **device**: one installation of Argus with its own keys (`device.key`).

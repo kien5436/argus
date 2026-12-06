@@ -67,18 +67,19 @@ Status values: TODO, IN PROGRESS, GREEN, BLOCKED. Fill in the commit hash when g
 | T6.6 | OTP parsing and codes | T6.5 | GREEN | 8ff781b |
 | T6.7 | OTP separation | T6.6 | GREEN | 651db6b |
 | T6.8 | Conflict detection and resolution | T6.7 | GREEN | 7a30817 |
-| T7.1 | Commit timing | T6.8 | GREEN | |
-| T7.2 | Pull | T7.1 | GREEN | |
-| T7.3 | Push and retry | T7.2 | GREEN | |
-| T7.4 | Offline unlock | T7.3 | GREEN | |
-| T7.5 | Revoke | T7.4 | TODO | |
+| T6.9 | Credential names and optional URLs | T6.2 | TODO | |
+| T7.1 | Commit timing | T6.8 | GREEN | e86f521 |
+| T7.2 | Pull | T7.1 | GREEN | 01d5359 |
+| T7.3 | Push and retry | T7.2 | GREEN | 0c245d3 |
+| T7.4 | Offline unlock | T7.3 | GREEN | 2ad0b2c |
+| T7.5 | Revoke | T7.4 | GREEN | |
 | T7.6 | Remote cleanup: GitHub | T7.5 | TODO | |
 | T7.7 | Remote cleanup: other hosts | T7.6 | TODO | |
 | T7.8 | GitHub App key rotation (manual steps) | T7.7 | TODO | |
 | T8.1 | CLI skeleton and exit codes | T7.8 | TODO | |
 | T8.2 | Agent and lax time (CLI) | T8.1 | TODO | |
 | T8.3 | init and join commands | T8.2 | TODO | |
-| T8.4 | add | T8.3 | TODO | |
+| T8.4 | add | T8.3, T6.9 | TODO | |
 | T8.5 | ls | T8.4 | TODO | |
 | T8.6 | show, --field, picker | T8.5 | TODO | |
 | T8.7 | copy to clipboard | T8.6 | TODO | |
@@ -697,6 +698,21 @@ Each task gives its feature, its spec reference, its test cases, and its green c
 - **Green when:** G1 to G4, G6.
 - **Commit:** `feat: T6.8 conflict detection and resolution`
 
+#### T6.9 Credential names and optional URLs
+- **Feature:** a credential carries a free-text `name` and an optional `url`. At least one of the two is non-empty on write. Display and search use the name when set, otherwise the URL host. This extends T1.7 and T6.2; it was inserted by owner decision on 2026-12-06 and must be green before T7.6.
+- **Spec:** 03 section 3.4; 06 sections 6.3 and 6.5.2 to 6.5.4.
+- **Tests:**
+  - [ ] T6.9-01 A credential with a `name` and no `url` round-trips; a credential with `name` or `url` absent parses with that field empty.
+  - [ ] T6.9-02 Writing a credential with neither a name nor a URL is refused with `InvalidInput`.
+  - [ ] T6.9-03 The display name is the credential name and username when the name is set, otherwise the URL host and username.
+  - [ ] T6.9-04 Search matches the free-text name as well as the URL host and username; an exact whole-field match ranks above fuzzy matches.
+  - [ ] T6.9-05 A name that is not URL-shaped is accepted, listed and shown as written.
+  - [ ] T6.9-06 An entry written before `name` existed still parses, displays and searches by its URL host.
+  - [ ] T6.9-07 Reserved words are refused as credential names as well as note names (06 section 6.3).
+  - [ ] T6.9-08 The index never holds the password or the note content, only the name, host and username (extends T6.2-01).
+- **Green when:** G1 to G4, G6.
+- **Commit:** `feat: T6.9 credential names and optional URLs`
+
 ### Phase 7: sync and revoke
 
 #### T7.1 Commit timing
@@ -854,20 +870,21 @@ Every CLI task checks the exit codes in 06 section 6.6 and the stream rules in 0
 - **Commit:** `feat: T8.3 init and join commands`
 
 #### T8.4 add
-- **Feature:** add a credential or secret note: type picker, optional prefill argument, password typed or generated, content from the editor or multi-line input, update on same URL and username with a warning.
+- **Feature:** add a credential or secret note: type picker, optional prefill argument, password typed or generated, content from the editor or multi-line input, update on the same URL and username, or on the same name and username when either entry has no URL, with a warning.
 - **Spec:** 06 section 6.5.2.
 - **Tests:**
   - [ ] T8.4-01 The type picker accepts arrow keys, `j` and `k`, and a number, then Enter.
-  - [ ] T8.4-02 Prefill fills the URL for a credential and the name for a note.
+  - [ ] T8.4-02 Prefill fills the name for a credential and the name for a note.
   - [ ] T8.4-03 An empty password field generates one with length 20 and the chosen sets.
   - [ ] T8.4-04 `--generate` and `--password-stdin` are the only non-interactive password sources; a password argument is refused (exit 2).
-  - [ ] T8.4-05 A reserved name (for example `ls`) is refused for a note.
-  - [ ] T8.4-06 Same URL and username prompts for update, shows the change, and asks before overriding.
+  - [ ] T8.4-05 A reserved name (for example `ls`) is refused for a note and for a credential.
+  - [ ] T8.4-06 The same URL host and username prompts for update; when either entry has no URL, the same name (ignoring case) and username does; it shows the change and asks before overriding.
   - [ ] T8.4-07 Non-interactive update needs `-y`.
   - [ ] T8.4-08 `--no-editor` reads lines until Ctrl-D.
   - [ ] T8.4-09 Ctrl-C cancels with exit 130 and writes nothing.
   - [ ] T8.4-10 The command writes the file and does not commit (T7.1).
-  - [ ] T8.4-11 Non-interactive add with all required flags succeeds; a missing flag exits 2.
+  - [ ] T8.4-11 Non-interactive add with all required flags succeeds; a credential with neither `--name` nor `--url`, or any missing required flag, exits 2.
+  - [ ] T8.4-12 `argus add "My bank"` prefills the name and saves without a URL.
 - **Green when:** G1 to G4, G6.
 - **Commit:** `feat: T8.4 add`
 
@@ -884,20 +901,22 @@ Every CLI task checks the exit codes in 06 section 6.6 and the stream rules in 0
   - [ ] T8.5-07 No matches prints nothing and exits 0.
   - [ ] T8.5-08 OTP entries never appear in `ls` output.
   - [ ] T8.5-09 The FLAGS column shows `r` and `c` as specified.
+  - [ ] T8.5-10 A credential with a free-text name is listed and sorted by that name.
 - **Green when:** G1 to G4, G6.
 - **Commit:** `feat: T8.5 ls`
 
 #### T8.6 show, --field, picker
-- **Feature:** `argus <name>` shows an entry; `--field url|username|password|note` prints one value; ambiguous names use the picker or exit 4.
+- **Feature:** `argus <name>` shows an entry; `--field name|url|username|password|note` prints one value; ambiguous names use the picker or exit 4.
 - **Spec:** 06 sections 6.3 and 6.5.4.
 - **Tests:**
-  - [ ] T8.6-01 A credential prints labelled URL, username, password and note lines.
+  - [ ] T8.6-01 A credential prints labelled name, URL, username, password and note lines; the name and URL lines appear only when set.
   - [ ] T8.6-02 A secret note prints its content.
   - [ ] T8.6-03 `--field password` prints only the password with no label.
   - [ ] T8.6-04 Several matches in a terminal show the picker; outside a terminal the command exits 4 and prints candidates to stderr.
   - [ ] T8.6-05 No match exits 3.
   - [ ] T8.6-06 A reveal with `lax-time` 0 asks for the password (T8.2-10).
   - [ ] T8.6-07 The password is printed in clear only when asked; `-c` is the safer path (no test for the warning text beyond presence).
+  - [ ] T8.6-08 `--field name` prints only the credential name.
 - **Green when:** G1 to G4, G6.
 - **Commit:** `feat: T8.6 show, --field, picker`
 
@@ -928,8 +947,9 @@ Every CLI task checks the exit codes in 06 section 6.6 and the stream rules in 0
   - [ ] T8.8-06 Notes open the editor with the current text.
   - [ ] T8.8-07 Editing an OTP entry is refused with exit 2.
   - [ ] T8.8-08 `rev` and `updated` change; the entry is re-signed.
-  - [ ] T8.8-09 Changing the URL or username updates the index at once.
+  - [ ] T8.8-09 Changing the name, URL or username updates the index at once.
   - [ ] T8.8-10 `edit` writes the file and does not commit (T7.1).
+  - [ ] T8.8-11 Clearing the URL of a credential keeps it valid when the name is set.
 - **Green when:** G1 to G4, G6.
 - **Commit:** `feat: T8.8 edit`
 
@@ -1084,20 +1104,22 @@ Apps use the same core through UniFFI. Each screen task names its wireframe sect
   - [ ] T9.4-05 Show reveals the password inline; hides when the entry is left.
   - [ ] T9.4-06 Copy places the password on the pasteboard, concealed, and clears it after 30 s.
   - [ ] T9.4-07 A countdown toast shows during the clear.
+  - [ ] T9.4-08 A credential with a free-text name and no URL shows the name and no URL row.
 - **Green when:** G2, G6.
 - **Commit:** `feat: T9.4 macOS entries, detail, reveal, copy`
 
 #### T9.5 macOS add and edit popup, generator
-- **Feature:** the add and edit sheet (7.3.5), the generator panel, the duplicate warning, the note variant.
+- **Feature:** the add and edit sheet (7.3.5), the free-text name field, the optional URL, the generator panel, the duplicate warning, the note variant.
 - **Spec:** 07 section 7.3.5; 06 section 6.5.2 and 6.5.6.
 - **Tests:**
-  - [ ] T9.5-01 Add shows the credential fields; the type radio switches to the note fields.
+  - [ ] T9.5-01 Add shows the credential fields (name, optional URL, username, password, note); the type radio switches to the note fields.
   - [ ] T9.5-02 Edit uses the same sheet with the title "Edit entry" and values filled.
   - [ ] T9.5-03 Generate opens the panel with length 20 and three set checkboxes.
   - [ ] T9.5-04 Turning all sets off disables Use and shows the reason.
-  - [ ] T9.5-05 A matching URL and username shows the update warning.
+  - [ ] T9.5-05 A matching URL and username, or (when either entry has no URL) a matching name and username, shows the update warning.
   - [ ] T9.5-06 Strength is shown and never blocks Save.
   - [ ] T9.5-07 Save writes the entry and does not commit (T7.1).
+  - [ ] T9.5-08 Save accepts a credential with a free-text name and no URL.
 - **Green when:** G2, G6.
 - **Commit:** `feat: T9.5 macOS add and edit popup, generator`
 

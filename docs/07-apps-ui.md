@@ -7,6 +7,7 @@ Boxes and text only in the wireframes. Colours and fonts are not specified. macO
 - One set of screens, two layouts.
 - The app opens on Unlock. There are no biometrics in v1. A Touch ID or Face ID button joins the screen in the next version.
 - Names are visible after unlock. Passwords, notes and OTP codes stay hidden until the user reveals them inline. No extra screen or dialog.
+- A credential is labelled by its name; when the name is empty, by its URL host. The URL is optional.
 - Locking follows `05-sessions-and-lock.md`: lax time counted from the last interaction (`0` disables: every modify and every Show/Copy prompts); locks on display off, screen lock and user switch; blur in previews, background and app switching.
 - One sync button. See 7.4.
 - Copy clears the clipboard after 30 seconds, with a small countdown.
@@ -58,7 +59,7 @@ Sidebar, list and detail. In All, entries are grouped by type under collapsible 
 | Settings    |                           |
 ```
 
-The sync button shows the status by colour and symbol. The symbol is the rotate-arrows icon, with the `!` or the `x` drawn inside it.
+The credential title is its name, or its URL host when the name is empty. The URL row appears only when a URL is set. The sync button shows the status by colour and symbol. The symbol is the rotate-arrows icon, with the `!` or the `x` drawn inside it.
 
 ```
 [ ⟳ ]    green    up to date
@@ -88,7 +89,7 @@ The list, then the detail screen after tapping an entry. The top bar has the syn
 +--------------------------------+
 ```
 
-Detail screen. Edit sits above Delete.
+Detail screen. Edit sits above Delete. The title is the credential name, or its URL host when the name is empty; the URL row appears only when a URL is set.
 
 ```
 +--------------------------------+
@@ -128,21 +129,21 @@ OTP code
 
 ### 7.3.5 Add and edit
 
-A popup (sheet) on both platforms. Edit uses the same popup with the title Edit entry and the current values filled in.
+A popup (sheet) on both platforms. Edit uses the same popup with the title Edit entry and the current values filled in. A credential needs a name or a URL.
 
 ```
 +- Add entry -----------------------------------------
 | Type      (o) Credential    ( ) Secret note
 |
-| Web URL   [ https://                             ]
-| Username  [                                      ]
+| Name      [ Personal Google                      ]
+| Web URL   [ https:// (optional)                  ]
+| Username  [ me@example.com                       ]
 | Password  [ ******************** ]   [ Generate ]
 |           Strength: medium
 | Note      [                                      ]
 |           [                                      ]
 |
-| ! An entry with this URL and username exists.
-|   Saving will update it.
+| ! A matching entry exists. Saving will update it.
 |
 |                           [ Cancel ]   [ Save ]
 +-------------------------------------------------------

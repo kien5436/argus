@@ -53,6 +53,7 @@ Each `<entry-id>.arg` is an encrypted envelope addressed to every device in the 
   "created": "2026-11-19T09:00:00Z",
   "updated": "2026-11-19T10:30:00Z",
   "data": {
+    "name": "Personal Google",
     "url": "https://accounts.google.com",
     "username": "me@example.com",
     "password": "...",
@@ -82,7 +83,7 @@ To add a recipient (approve, reconcile repair), the writer seals the existing fi
 
 ### Types and data fields
 
-- `credential`: `url`, `username`, `password`, `note`.
+- `credential`: `name`, `url`, `username`, `password`, `note`. `name` is free text and need not look like a web address; `url` holds the web address when one is known. Argus writes both fields, as empty strings when unset, and a reader treats an absent field as empty. A credential written by Argus has at least one of `name` or `url` non-empty.
 - `note`: `name`, `content`. Shown in the UI as "secret note".
 - `otp`: `label`, `issuer`, `secret` (base32), `algorithm` (SHA1, SHA256 or SHA512; default SHA1), `digits` (6 to 8), `period` (TOTP) or `counter` (HOTP), and optional `link` (the id of a credential).
 
@@ -95,8 +96,8 @@ To add a recipient (approve, reconcile repair), the writer seals the existing fi
 - Unknown fields are kept when an entry is rewritten. An unknown `type` is shown as unsupported and never deleted.
 - Plaintext is padded with trailing spaces to the next multiple of 512 bytes, to blur sizes. Maximum entry size: 1 MiB.
 - Deleting an entry is a `git rm`. Old ciphertext remains in git history.
-- Searchable fields, held in memory only: url and username (credential), name (note), label and issuer (otp). Matching rules are in `06-cli.md`.
-- URL matching compares host names only: lowercase the host, drop the scheme, `www.` and the path.
+- Searchable fields, held in memory only: name, url and username (credential), name (note), label and issuer (otp). Matching rules are in `06-cli.md`.
+- URL matching applies to `url` and compares host names only: lowercase the host, drop the scheme, `www.` and the path. A credential `name` is ordinary text and is matched as written.
 
 ### Entry signature
 

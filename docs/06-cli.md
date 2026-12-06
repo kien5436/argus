@@ -17,21 +17,21 @@ See `05-sessions-and-lock.md`. Summary: the lax time (45 s, `0` disables) counts
 
 ## 6.3 Naming and search
 
-Commands that take `<name>` accept a web address, a username, a note name, or an OTP label.
+Commands that take `<name>` accept a credential name or web address, a username, a note name, or an OTP label.
 
-- **Fuzzy search** over name fields only: URL host and username for credentials, note name for secret notes, label and issuer for OTP entries. Passwords and note content are never searched. A credential is matched on its host and username together, so a few letters of each find it. Case is ignored. URL matching compares host names only: scheme, `www.` and path are ignored.
+- **Fuzzy search** over name fields only: the credential name, URL host and username for credentials, note name for secret notes, label and issuer for OTP entries. Passwords and note content are never searched. A credential is matched on its name, URL host and username, so a few letters of any of them find it. Case is ignored. URL matching compares host names only: scheme, `www.` and path are ignored. A credential name is ordinary text and is matched as written.
 - An exact match on a whole field is preferred over fuzzy matches.
 - A fuzzy match is chosen automatically only when it is the single result. Otherwise the picker is used.
 - **Several matches**: in a terminal, a picker. Arrow keys, `j` and `k`, or a typed number, Enter to choose, `q` to cancel. Outside a terminal, the candidates (type, name) go to stderr and the command exits with code 4.
 - **No match**: exit code 3.
-- **Reserved words**: a note cannot be named like a command (`add`, `ls`, `rm`, `edit`, `push`, `pull`, `mfa`, `device`, `lock`, `passwd`, `config`, `promote`, and similar). `add` and `edit` refuse such names. So `argus <name>` never runs a different command. Credentials are reached by words from their URL and username.
+- **Reserved words**: a credential name or note name cannot be a command word (`add`, `ls`, `rm`, `edit`, `push`, `pull`, `mfa`, `device`, `lock`, `passwd`, `config`, `promote`, and similar). `add` and `edit` refuse such names, so `argus <name>` never runs a different command.
 
 ## 6.4 Command summary
 
 | Command | Purpose | Status |
 | --- | --- | --- |
 | `argus init` | Create a store, or request to join one | v1 |
-| `argus add [<url or name>]` | Add a credential or secret note | v1 |
+| `argus add [<name>]` | Add a credential or secret note | v1 |
 | `argus ls [-f <keyword>] [-c] [--json] [--rotate] [--conflicts]` | List credentials and secret notes | v1 |
 | `argus <name>` | Show an entry | v1 |
 | `argus -c <name> [-t <seconds>]` | Copy a password, then clear the clipboard | v1 |
@@ -66,16 +66,16 @@ Asks for: the master password (typed twice, strength shown, never blocks); the r
 
 ### 6.5.2 add
 
-`argus add [<url or name>]`. The optional argument prefills the first field: the URL for a credential, the name for a secret note.
+`argus add [<name>]`. The optional argument prefills the name for a credential or a secret note.
 
 1. Choose the type from a list: credential or secret note. Arrow keys, vim keys or a number, then Enter.
-2. Credential fields: web URL, username, password, note (optional). Secret note fields: name, content.
+2. Credential fields: name, web URL (optional), username, password, note (optional). A credential needs a name or a URL; both cannot be empty. Secret note fields: name, content.
 3. Password: type it, or leave empty to generate. The generator asks for length (default 20) and which sets to use: letters, digits, symbols, all on by default. It shows the result and lets the user accept, generate again, or type their own. No rules are forced.
 4. Content: opens the system editor (see `05-sessions-and-lock.md`). With `--no-editor`, or when no editor exists, the user types lines and ends with Ctrl-D.
 
-Non-interactive use needs `--type credential` or `--type note`, plus `--url`, `--username`, `--name`, `--note <text>`, and either `--password-stdin` or `--generate`. Generator flags: `--length <n>`, `--no-letters`, `--no-digits`, `--no-symbols`. At least one set stays on.
+Non-interactive use needs `--type credential` or `--type note`. A credential needs `--name` or `--url`, `--username`, and either `--password-stdin` or `--generate`; `--note <text>` is optional. A secret note needs `--name`. Generator flags: `--length <n>`, `--no-letters`, `--no-digits`, `--no-symbols`. At least one set stays on.
 
-An entry with the same URL and username as an existing one is updated, not duplicated. The command shows what will change and asks before overriding. Non-interactively it needs `-y`. A note with the same name is handled the same way. The change is committed just before the next push or pull; the command reminds the user to run `argus push`. Ctrl-C cancels with exit 130.
+A credential is updated, not duplicated, when the username matches and either the URL hosts match (both have a URL) or the names match ignoring case (at least one of the two has no URL). The command shows what will change and asks before overriding. Non-interactively it needs `-y`. A note with the same name is handled the same way. The change is committed just before the next push or pull; the command reminds the user to run `argus push`. Ctrl-C cancels with exit 130.
 
 ### 6.5.3 ls
 
@@ -94,13 +94,13 @@ note        Router PIN
 - `--rotate` and `--conflicts` keep only flagged entries. `--json` prints machine-readable output.
 - No matches is not an error: empty output, exit 0.
 
-Results are sorted by name, ascending, ignoring case. The name is the host and username for credentials, the note name for secret notes, and the label for OTP entries. Search results use the same order.
+Results are sorted by name, ascending, ignoring case. The name is the credential name and username (or the URL host and username when the name is empty), the note name for secret notes, and the label for OTP entries. Search results use the same order.
 
 ### 6.5.4 argus <name>
 
-Shows an entry. A credential prints labelled lines for URL, username, password and note. A secret note prints its content. The password is printed in clear, so it can remain in terminal scrollback; `-c` is safer.
+Shows an entry. A credential prints labelled lines for name, URL, username, password and note; the name and URL lines appear only when set. A secret note prints its content. The password is printed in clear, so it can remain in terminal scrollback; `-c` is safer.
 
-- `--field url|username|password|note` prints only that value, unlabelled, for scripts.
+- `--field name|url|username|password|note` prints only that value, unlabelled, for scripts.
 
 ### 6.5.5 -c (copy)
 
@@ -111,8 +111,9 @@ Shows an entry. A credential prints labelled lines for URL, username, password a
 `argus edit <name>` goes through each field. Enter keeps the current value; typing replaces it. For the password, empty keeps it and `g` generates a new one. Notes open the editor with the current text. Edit covers credentials and secret notes only; OTP entries are changed with `argus mfa add` and `argus mfa rm`.
 
 - The entry's `rev` and `updated` change, it is re-signed, and the change is committed just before the next push or pull.
+- A credential cannot be saved with both the name and the URL empty.
 - Replacing the password clears the rotate flag.
-- Changing the URL or username updates the search index at once.
+- Changing the name, URL or username updates the search index at once.
 
 ### 6.5.7 rm
 

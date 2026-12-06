@@ -24,6 +24,7 @@
 20. **Unreachable remote**: network failure retries 3 times then asks; a removed device locks all sessions and offers only Delete local data.
 21. **Search scope**: `-f` matches name fields only, including OTP issuer.
 22. **Git backends**: the system `git` and libgit2 give identical commits and refs for the same input, and every sync case passes on both.
+23. **Credential names**: a credential with a free-text name and no URL round-trips, lists, searches and shows; a credential with neither a name nor a URL is refused on write; an entry written before `name` existed still displays and searches by its URL host.
 
 ## Vectors to produce (milestone 1)
 
