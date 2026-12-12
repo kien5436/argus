@@ -15,7 +15,7 @@
 | Purpose | Choice |
 | --- | --- |
 | Entry encryption | libsodium-compatible envelope (dryoc): XSalsa20-Poly1305 `secretbox` under a random file key, the file key sealed per recipient with `crypto_box_seal` (X25519) |
-| Device key protection | Argon2id (`crypto_pwhash`), opslimit = 3, memlimit = 256 MiB (64 MiB fallback) |
+| Device key protection | Argon2id (`crypto_pwhash`), opslimit = 3, memlimit = 256 MiB (opslimit 2 fallback) |
 | Signatures | Ed25519 (`crypto_sign`) |
 | Hashes | SHA-256 |
 | Canonical JSON | RFC 8785 |
@@ -165,7 +165,7 @@ Run on every pull, before anything new is used:
 | Keychain | Git credentials; GitHub App credentials (App ID, installation id, private key) | Keychain, this device only |
 | Memory only | Unlocked keys, search index | Process lifetime; zeroed on lock |
 
-Plaintext of `device.key`: `{"v":1,"deviceId":"<id>","encSecret":"<b64u 32 bytes>","signSeed":"<b64u 32 bytes>"}`.
+Plaintext of `device.key`: `{"v":1,"deviceId":"<id>","encSecret":"<b64u 32 bytes>","signSeed":"<b64u 32 bytes>"}`. These four fields are the whole plaintext; any other field is rejected on open.
 
 The `device.key` file is a binary envelope. All integers are big-endian.
 

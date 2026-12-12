@@ -16,6 +16,7 @@ Both private keys are stored in `device.key` in the data folder, encrypted with 
 ## Master password and unlock
 
 - The master password protects `device.key` through Argon2id (`crypto_pwhash` in dryoc), which derives a 32-byte key that encrypts the device keys.
+- The password is NFC-normalised before derivation, so equivalent Unicode forms open the same file. An empty password or a non-UTF-8 password is refused.
 - Parameters: Argon2id with opslimit = 3 and memlimit = 256 MiB. If the device cannot allocate 256 MiB, reduce opslimit to 2. The salt and both parameters are stored in the file header.
 - Target: about one second on the slowest supported device.
 - Changing the master password rewrites only `device.key`, with a new passphrase, salt and nonce. Nothing in git changes.
