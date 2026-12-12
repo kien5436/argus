@@ -1,32 +1,7 @@
-pub mod approve;
-pub mod canonical_json;
-pub mod concurrent;
-pub mod conflicts;
-pub mod data_dir;
-pub mod device_key;
-pub mod device_list;
-pub mod encodings;
-pub mod entries;
 pub mod entry;
-pub mod envelope;
-pub mod generator;
-pub mod git;
-pub mod identity;
-pub mod init;
-pub mod join;
-pub mod net_retry;
-pub mod otp;
-pub mod recipients;
-pub mod reconcile;
-pub mod remote;
-pub mod revoke;
-pub mod search;
-pub mod secrets;
-pub mod secure_storage;
-pub mod session;
-pub mod signatures;
-pub mod store;
-pub mod sync;
-pub mod trust;
-pub mod vault;
-pub mod verify;
+pub mod utils;
+
+pub trait ErrorKind {
+    fn kind(&self) -> &'static str;
+    fn reason(&self) -> &'static str;
+}
